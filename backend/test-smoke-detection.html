@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🔥 Smoke Detection Test</title>
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        .detection-box {
+            border: 2px solid #ddd;
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 8px;
+            background: #f9f9f9;
+        }
+        .detection-box.success {
+            border-color: #28a745;
+            background: #d4edda;
+        }
+        .detection-box.error {
+            border-color: #dc3545;
+            background: #f8d7da;
+        }
+        button {
+            background: #007bff;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            margin: 5px;
+        }
+        button:hover {
+            background: #0056b3;
+        }
+        button:disabled {
+            background: #6c757d;
+            cursor: not-allowed;
+        }
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin: 20px 0;
+        }
+        .stat-card {
+            background: #e9ecef;
+            padding: 15px;
+            border-radius: 8px;
+            text-align: center;
+        }
+        .log {
+            background: #000;
+            color: #00ff00;
+            padding: 15px;
+            border-radius: 5px;
+            font-family: monospace;
+            height: 200px;
+            overflow-y: auto;
+            margin: 15px 0;
+        }
+        .image-preview {
+            max-width: 200px;
+            max-height: 200px;
+            margin: 10px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔥 Smoke Detection Test Dashboard</h1>
+        
+        <div class="stats">
+            <div class="stat-card">
+                <h3>Total Detections</h3>
+                <div id="totalDetections">-</div>
+            </div>
+            <div class="stat-card">
+                <h3>Today's Detections</h3>
+                <div id="todayDetections">-</div>
+            </div>
+            <div class="stat-card">
+                <h3>Connection Status</h3>
+                <div id="connectionStatus">Connecting...</div>
+            </div>
+        </div>
+
+        <h3>🧪 Test Actions</h3>
+        <button onclick="testSmokeDetection()">Simulate Smoke Detection</button>
+        <button onclick="getStats()">Refresh Stats</button>
+        <button onclick="getRecentDetections()">Get Recent Detections</button>
+        <button onclick="clearLog()">Clear Log</button>
+
+        <h3>📊 Real-time Log</h3>
+        <div id="log" class="log"></div>
+
+        <h3>📋 Recent Detections</h3>
+        <div id="detections"></div>
+
+        <h3>🔧 Manual Smoke Detection</h3>
+        <div>
+            <label>Camera ID: <input type="text" id="cameraId" value="test_camera_001"></label><br><br>
+            <label>Location: <input type="text" id="location" value="Living Room"></label><br><br>
+            <label>Image File: <input type="file" id="imageFile" accept="image/*"></label><br><br>
+            <button onclick="sendSmokeDetection()">Send Detection via WebSocket</button>
+        </div>
+    </div>
+
+    <script>
+        const socket = io();
+        let detectionCount = 0;
+
+        // WebSocket connection handling
+        socket.on('connect', () => {
+            log('✅ Connected to WebSocket server');
+            document.getElementById('connectionStatus').textContent = 'Connected';
+            getStats();
+        });
+
+        socket.on('disconnect', () => {
+            log('❌ Disconnected from server');
+            document.getElementById('connectionStatus').textContent = 'Disconnected';
+        });
+
+        socket.on('smoke_detection_result', (result) => {
+            log(`🔥 Detection result: ${JSON.stringify(result, null, 2)}`);
+            if (result.success) {
+                showDetection(result, 'success');
+                getStats(); // Refresh stats
+            }
+        });
+
+        socket.on('new_smoke_detection', (detection) => {
+            log(`🚨 New smoke detection broadcast: ${JSON.stringify(detection, null, 2)}`);
+        });
+
+        socket.on('smoke_detection_error', (error) => {
+            log(`❌ Detection error: ${error.error}`);
+        });
+
+        // Functions
+        function log(message) {
+            const logDiv = document.getElementById('log');
+            const timestamp = new Date().toLocaleTimeString();
+            logDiv.innerHTML += `[${timestamp}] ${message}\n`;
+            logDiv.scrollTop = logDiv.scrollHeight;
+        }
+
+        function clearLog() {
+            document.getElementById('log').innerHTML = '';
+        }
+
+        async function testSmokeDetection() {
+            try {
+                log('🧪 Testing smoke detection...');
+                const response = await fetch('/api/smoke/test', { method: 'POST' });
+                const result = await response.json();
+                
+                if (result.success) {
+                    log(`✅ Test successful: ${result.detectionId}`);
+                    showDetection(result, 'success');
+                    getStats();
+                } else {
+                    log(`❌ Test failed: ${result.error}`);
+                }
+            } catch (error) {
+                log(`❌ Test error: ${error.message}`);
+            }
+        }
+
+        async function getStats() {
+            try {
+                const response = await fetch('/api/smoke/stats');
+                const data = await response.json();
+                
+                document.getElementById('totalDetections').textContent = data.stats.total || 0;
+                document.getElementById('todayDetections').textContent = data.stats.today || 0;
+                
+                if (data.stats.spreadsheet_url) {
+                    log(`📊 Spreadsheet: ${data.stats.spreadsheet_url}`);
+                }
+            } catch (error) {
+                log(`❌ Stats error: ${error.message}`);
+            }
+        }
+
+        async function getRecentDetections() {
+            try {
+                const response = await fetch('/api/smoke/detections?limit=5');
+                const data = await response.json();
+                
+                const detectionsDiv = document.getElementById('detections');
+                detectionsDiv.innerHTML = '';
+                
+                data.detections.forEach(detection => {
+                    showDetection(detection, 'info');
+                });
+                
+                log(`📋 Loaded ${data.detections.length} recent detections`);
+            } catch (error) {
+                log(`❌ Get detections error: ${error.message}`);
+            }
+        }
+
+        function showDetection(detection, type = 'info') {
+            const detectionsDiv = document.getElementById('detections');
+            const detectionBox = document.createElement('div');
+            detectionBox.className = `detection-box ${type}`;
+            
+            detectionBox.innerHTML = `
+                <h4>🔥 Detection ${detection.detectionId || detection.detection_id}</h4>
+                <p><strong>Time:</strong> ${detection.timestamp}</p>
+                <p><strong>Camera:</strong> ${detection.cameraId || detection.camera_id}</p>
+                <p><strong>Location:</strong> ${detection.location}</p>
+                ${detection.imageUrl || detection.drive_image_url ? 
+                    `<p><strong>Image:</strong> <a href="${detection.imageUrl || detection.drive_image_url}" target="_blank">View in Google Drive</a></p>` : ''}
+                ${detection.confidenceLevel ? `<p><strong>Confidence:</strong> ${Math.round(detection.confidenceLevel * 100)}%</p>` : ''}
+            `;
+            
+            detectionsDiv.insertBefore(detectionBox, detectionsDiv.firstChild);
+        }
+
+        async function sendSmokeDetection() {
+            try {
+                const cameraId = document.getElementById('cameraId').value;
+                const location = document.getElementById('location').value;
+                const fileInput = document.getElementById('imageFile');
+                
+                if (!fileInput.files[0]) {
+                    log('❌ Please select an image file');
+                    return;
+                }
+                
+                const file = fileInput.files[0];
+                const reader = new FileReader();
+                
+                reader.onload = function(e) {
+                    const imageData = e.target.result; // This includes the data:image/jpeg;base64, prefix
+                    
+                    const detectionData = {
+                        cameraId: cameraId,
+                        location: location,
+                        imageData: imageData,
+                        filename: file.name,
+                        confidenceLevel: 0.95
+                    };
+                    
+                    log(`🔥 Sending smoke detection via WebSocket...`);
+                    socket.emit('smoke_detected', detectionData);
+                };
+                
+                reader.readAsDataURL(file);
+                
+            } catch (error) {
+                log(`❌ Send detection error: ${error.message}`);
+            }
+        }
+
+        // Initialize
+        log('🚀 Smoke Detection Dashboard loaded');
+    </script>
+</body>
+</html>
