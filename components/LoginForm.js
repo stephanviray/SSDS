@@ -12,8 +12,30 @@ import {
   Platform
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { 
+  scale, 
+  scaleFont, 
+  wp, 
+  hp, 
+  screenWidth, 
+  screenHeight,
+  isSmallScreen,
+  isLargeScreen,
+  getResponsivePadding,
+  getResponsiveFontSize,
+  getTouchTargetSize,
+  getButtonHeight,
+  getButtonPadding,
+  getInputHeight,
+  getInputPadding,
+  spacing,
+  borderRadius,
+  fontSize,
+  iconSize
+} from '../utils/responsive';
+import { getKeyboardAvoidingViewProps, getTextInputProps } from '../utils/keyboardUtils';
 
-const LoginForm = ({ onLogin, onSwitchToRegister, users }) => {
+const LoginForm = ({ onLogin, onSwitchToRegister, onForgotPassword, users }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [usernameFocused, setUsernameFocused] = useState(false);
@@ -193,17 +215,17 @@ const LoginForm = ({ onLogin, onSwitchToRegister, users }) => {
   
   const usernameBorderColor = usernameBgAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: ['rgba(255, 255, 255, 0.1)', '#E94057']
+    outputRange: ['rgba(255, 255, 255, 0.1)', '#2286f2']
   });
   
   const passwordBorderColor = passwordBgAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: ['rgba(255, 255, 255, 0.1)', '#E94057']
+    outputRange: ['rgba(255, 255, 255, 0.1)', '#2286f2']
   });
 
   return (
     <KeyboardAvoidingView 
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
+      {...getKeyboardAvoidingViewProps()}
       style={styles.container}
     >
       <LinearGradient
@@ -247,6 +269,7 @@ const LoginForm = ({ onLogin, onSwitchToRegister, users }) => {
                 onChangeText={setUsername}
                 onFocus={handleUsernameFocus}
                 onBlur={handleUsernameBlur}
+                {...getTextInputProps()}
               />
             </Animated.View>
           </Animated.View>
@@ -278,12 +301,13 @@ const LoginForm = ({ onLogin, onSwitchToRegister, users }) => {
                 secureTextEntry
                 onFocus={handlePasswordFocus}
                 onBlur={handlePasswordBlur}
+                {...getTextInputProps()}
               />
             </Animated.View>
           </Animated.View>
         </View>
         
-        <TouchableOpacity style={styles.forgotPassword}>
+        <TouchableOpacity style={styles.forgotPassword} onPress={onForgotPassword}>
           <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
         </TouchableOpacity>
         
@@ -295,7 +319,7 @@ const LoginForm = ({ onLogin, onSwitchToRegister, users }) => {
             onPressOut={handlePressOut}
           >
             <LinearGradient
-              colors={['#E94057', '#F27121']}
+              colors={['#00377A', '#19508c']}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
               style={styles.buttonGradient}
@@ -316,8 +340,6 @@ const LoginForm = ({ onLogin, onSwitchToRegister, users }) => {
   );
 };
 
-const { width } = Dimensions.get('window');
-
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -332,10 +354,10 @@ const styles = StyleSheet.create({
     bottom: 0,
   },
   formContainer: {
-    width: width * 0.9,
+    width: wp(90),
     maxWidth: 400,
-    padding: 24,
-    borderRadius: 16,
+    padding: spacing.xxl,
+    borderRadius: borderRadius.lg,
     backgroundColor: '#1e233c',
     shadowColor: "#000",
     shadowOffset: {
@@ -347,25 +369,25 @@ const styles = StyleSheet.create({
     elevation: 10,
   },
   title: {
-    fontSize: 28,
+    fontSize: fontSize.huge,
     fontWeight: 'bold',
     color: '#fff',
-    marginBottom: 8,
+    marginBottom: spacing.sm,
     textAlign: 'center',
   },
   subtitle: {
-    fontSize: 16,
+    fontSize: fontSize.lg,
     color: '#d1d1d1',
-    marginBottom: 28,
+    marginBottom: spacing.xxxl,
     textAlign: 'center',
   },
   inputWrapper: {
-    marginBottom: 12,
+    marginBottom: spacing.md,
   },
   inputContainer: {
-    height: 55,
+    height: getInputHeight(),
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: borderRadius.lg,
     overflow: 'hidden',
     shadowColor: "#1e233c",
     shadowOffset: {
@@ -379,14 +401,14 @@ const styles = StyleSheet.create({
   input: {
     height: '100%',
     width: '100%',
-    paddingHorizontal: 18,
-    fontSize: 16,
+    paddingHorizontal: getInputPadding().horizontal,
+    fontSize: fontSize.lg,
     color: '#fff',
   },
   button: {
-    marginTop: 12,
-    height: 55,
-    borderRadius: 12,
+    marginTop: spacing.md,
+    height: getButtonHeight(),
+    borderRadius: borderRadius.lg,
     overflow: 'hidden',
   },
   buttonGradient: {
@@ -397,32 +419,32 @@ const styles = StyleSheet.create({
   },
   buttonText: {
     color: '#fff',
-    fontSize: 18,
+    fontSize: fontSize.xl,
     fontWeight: 'bold',
     letterSpacing: 0.5,
   },
   switchContainer: {
     flexDirection: 'row',
     justifyContent: 'center',
-    marginTop: 24,
+    marginTop: spacing.xxl,
   },
   switchTextLight: {
-    fontSize: 14,
+    fontSize: fontSize.md,
     color: '#d1d1d1',
   },
   switchTextBold: {
-    fontSize: 14,
-    color: '#E94057',
+    fontSize: fontSize.md,
+    color: '#00377A',
     fontWeight: 'bold',
   },
   forgotPassword: {
     alignSelf: 'flex-end',
-    marginTop: 8,
-    marginBottom: 16,
+    marginTop: spacing.sm,
+    marginBottom: spacing.lg,
   },
   forgotPasswordText: {
     color: '#d1d1d1',
-    fontSize: 14,
+    fontSize: fontSize.md,
   },
   
 });

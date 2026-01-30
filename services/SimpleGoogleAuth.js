@@ -4,6 +4,8 @@
  * Works with basic API key permissions
  */
 
+import { sha256Hex, isHexSha256 } from './SecurityUtils.js';
+
 class SimpleGoogleAuth {
   constructor(apiKey, spreadsheetId) {
     this.apiKey = apiKey;
@@ -66,6 +68,9 @@ class SimpleGoogleAuth {
         phone_number: row[5] || '',
         createdAt: row[6] || '',
         cameras: this.parseCameras(row[7] || '[]')
+      })).map(u => ({
+        ...u,
+        password: u.password && !isHexSha256(u.password) ? sha256Hex(u.password) : u.password
       })).filter(user => user.username);
       
       console.log(`✅ Loaded ${users.length} users from Google Sheets`);
@@ -94,7 +99,7 @@ class SimpleGoogleAuth {
       const user = sheetsUsers.find(u => 
         (u.username.toLowerCase() === identifier.toLowerCase() || 
          u.email.toLowerCase() === identifier.toLowerCase()) &&
-        u.password === password
+        u.password === (password ? sha256Hex(password) : '')
       );
 
       if (!user) {
@@ -133,7 +138,7 @@ class SimpleGoogleAuth {
       const newUser = {
         username: userData.username || '',
         email: userData.email || '',
-        password: userData.password || '',
+        password: userData.password ? sha256Hex(userData.password) : '',
         firstname: userData.firstname || '',
         lastname: userData.lastname || '',
         phone_number: userData.phone_number || '',

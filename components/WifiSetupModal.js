@@ -15,6 +15,7 @@ import {
   ScrollView,
   Animated,
   Image,
+  KeyboardAvoidingView,
 } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { Ionicons } from '@expo/vector-icons';
@@ -23,8 +24,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import WifiScanner from '../WifiScanner';
 import NetInfo from '@react-native-community/netinfo';
 import CameraQRScanner from './CameraQRScanner';
-
-const { width } = Dimensions.get('window');
+import { wp, screenWidth } from '../utils/responsive';
+import { getKeyboardAvoidingViewProps, getTextInputProps } from '../utils/keyboardUtils';
 
 const WifiSetupModal = ({ visible, onClose, onSave }) => {
   const [ssid, setSsid] = useState('');
@@ -334,7 +335,7 @@ const WifiSetupModal = ({ visible, onClose, onSave }) => {
   const generateGoQrUrl = () => {
     const data = generateQRData();
     // Docs: https://goqr.me/api/doc/create-qr-code/
-    const size = `${Math.floor(width * 0.6)}x${Math.floor(width * 0.6)}`;
+    const size = `${Math.floor(screenWidth * 0.6)}x${Math.floor(screenWidth * 0.6)}`;
     return `https://api.qrserver.com/v1/create-qr-code/?data=${encodeURIComponent(data)}&size=${size}`;
   };
 
@@ -384,7 +385,10 @@ const WifiSetupModal = ({ visible, onClose, onSave }) => {
       transparent={true}
       onRequestClose={onClose}
     >
-      <View style={styles.modalContainer}>
+      <KeyboardAvoidingView 
+        {...getKeyboardAvoidingViewProps()}
+        style={styles.modalContainer}
+      >
         <View style={styles.modalContent}>
           <View style={styles.header}>
             <Text style={styles.title}>WiFi Setup</Text>
@@ -436,6 +440,7 @@ const WifiSetupModal = ({ visible, onClose, onSave }) => {
                         placeholderTextColor="#999"
                         value={ssid}
                         onChangeText={setSsid}
+                        {...getTextInputProps()}
                       />
                       <TouchableOpacity 
                         style={styles.scanButton}
@@ -478,6 +483,7 @@ const WifiSetupModal = ({ visible, onClose, onSave }) => {
                         value={password}
                         onChangeText={setPassword}
                         secureTextEntry
+                        {...getTextInputProps()}
                       />
                     </View>
                   </View>
@@ -505,7 +511,7 @@ const WifiSetupModal = ({ visible, onClose, onSave }) => {
             <View style={styles.qrContainer}>
               <Image
                 source={{ uri: generateGoQrUrl() }}
-                style={{ width: width * 0.6, height: width * 0.6 }}
+                style={{ width: screenWidth * 0.6, height: screenWidth * 0.6 }}
                 resizeMode="contain"
               />
               <Text style={styles.qrInstructions}>
@@ -532,7 +538,7 @@ const WifiSetupModal = ({ visible, onClose, onSave }) => {
             title="Scan WiFi QR Code"
           />
         )}
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
@@ -548,8 +554,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
     borderRadius: 12,
     padding: 24,
-    width: width * 0.9,
-    maxHeight: width * 1.6, // Increased height to accommodate network list
+    width: wp(90),
+    maxHeight: screenWidth * 1.6, // Increased height to accommodate network list
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.25,

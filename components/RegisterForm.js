@@ -12,6 +12,28 @@ import {
   Platform
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { 
+  scale, 
+  scaleFont, 
+  wp, 
+  hp, 
+  screenWidth, 
+  screenHeight,
+  isSmallScreen,
+  isLargeScreen,
+  getResponsivePadding,
+  getResponsiveFontSize,
+  getTouchTargetSize,
+  getButtonHeight,
+  getButtonPadding,
+  getInputHeight,
+  getInputPadding,
+  spacing,
+  borderRadius,
+  fontSize,
+  iconSize
+} from '../utils/responsive';
+import { getKeyboardAvoidingViewProps, getTextInputProps } from '../utils/keyboardUtils';
 
 const RegisterForm = ({ onRegister, onSwitchToLogin }) => {
   const [firstname, setFirstname] = useState('');
@@ -20,6 +42,7 @@ const RegisterForm = ({ onRegister, onSwitchToLogin }) => {
   const [username, setUsername] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordStrength, setPasswordStrength] = useState(0);
   const [firstnameFocused, setFirstnameFocused] = useState(false);
   const [lastnameFocused, setLastnameFocused] = useState(false);
   const [emailFocused, setEmailFocused] = useState(false);
@@ -153,6 +176,35 @@ const RegisterForm = ({ onRegister, onSwitchToLogin }) => {
 
   const [submitting, setSubmitting] = useState(false);
 
+  // Password strength validation
+  const validatePasswordStrength = (pwd) => {
+    const requirements = {
+      length: pwd.length >= 8,
+      lowercase: /[a-z]/.test(pwd),
+    };
+    
+    const strengthCount = Object.values(requirements).filter(Boolean).length;
+    setPasswordStrength(strengthCount);
+    
+    return requirements;
+  };
+
+  const handlePasswordChange = (text) => {
+    setPassword(text);
+    validatePasswordStrength(text);
+  };
+
+  const getPasswordStrengthColor = () => {
+    if (passwordStrength < 2) return '#ff4444';
+    return '#00cc66';
+  };
+
+  const getPasswordStrengthText = () => {
+    if (passwordStrength === 0) return '';
+    if (passwordStrength < 2) return 'Weak';
+    return 'Good';
+  };
+
   const handleRegister = async () => {
     if (!firstname.trim() || !lastname.trim() || !email.trim() || !username.trim() || !phoneNumber.trim() || !password.trim()) {
       // Shake animation for empty fields
@@ -167,6 +219,16 @@ const RegisterForm = ({ onRegister, onSwitchToLogin }) => {
       shakeAnimation.start(() => {
         Alert.alert('Error', 'Please fill in all fields');
       });
+      return;
+    }
+
+    // Validate password strength - must be "Good" (all requirements met)
+    const pwdRequirements = validatePasswordStrength(password);
+    if (!pwdRequirements.length || !pwdRequirements.lowercase) {
+      Alert.alert(
+        'Weak Password', 
+        'Password must be "Good" strength.\n\nRequirements:\n• At least 8 characters\n• Lowercase letter (a-z)'
+      );
       return;
     }
 
@@ -326,32 +388,32 @@ const RegisterForm = ({ onRegister, onSwitchToLogin }) => {
   
   const firstnameBorderColor = firstnameBgAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: ['rgba(255, 255, 255, 0.1)', '#43cea2']
+    outputRange: ['rgba(255, 255, 255, 0.1)', '#2286f2']
   });
   
   const lastnameBorderColor = lastnameBgAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: ['rgba(255, 255, 255, 0.1)', '#43cea2']
+    outputRange: ['rgba(255, 255, 255, 0.1)', '#2286f2']
   });
 
   const emailBorderColor = emailBgAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: ['rgba(255, 255, 255, 0.1)', '#43cea2']
+    outputRange: ['rgba(255, 255, 255, 0.1)', '#2286f2']
   });
 
   const phoneBorderColor = phoneBgAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: ['rgba(255, 255, 255, 0.1)', '#43cea2']
+    outputRange: ['rgba(255, 255, 255, 0.1)', '#2286f2']
   });
 
   const passwordBorderColor = passwordBgAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: ['rgba(255, 255, 255, 0.1)', '#43cea2']
+    outputRange: ['rgba(255, 255, 255, 0.1)', '#2286f2']
   });
 
   return (
     <KeyboardAvoidingView 
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
+      {...getKeyboardAvoidingViewProps()}
       style={styles.container}
     >
       <LinearGradient
@@ -395,6 +457,7 @@ const RegisterForm = ({ onRegister, onSwitchToLogin }) => {
                 onChangeText={setFirstname}
                 onFocus={handleFirstnameFocus}
                 onBlur={handleFirstnameBlur}
+                {...getTextInputProps()}
               />
             </Animated.View>
           </Animated.View>
@@ -425,6 +488,7 @@ const RegisterForm = ({ onRegister, onSwitchToLogin }) => {
                 onChangeText={setLastname}
                 onFocus={handleLastnameFocus}
                 onBlur={handleLastnameBlur}
+                {...getTextInputProps()}
               />
             </Animated.View>
           </Animated.View>
@@ -454,6 +518,7 @@ const RegisterForm = ({ onRegister, onSwitchToLogin }) => {
                 autoCapitalize="none"
                 value={username}
                 onChangeText={setUsername}
+                {...getTextInputProps()}
               />
             </Animated.View>
           </Animated.View>
@@ -486,6 +551,7 @@ const RegisterForm = ({ onRegister, onSwitchToLogin }) => {
                 onChangeText={setEmail}
                 onFocus={handleEmailFocus}
                 onBlur={handleEmailBlur}
+                {...getTextInputProps()}
               />
             </Animated.View>
           </Animated.View>
@@ -517,6 +583,7 @@ const RegisterForm = ({ onRegister, onSwitchToLogin }) => {
                 onChangeText={setPhoneNumber}
                 onFocus={handlePhoneFocus}
                 onBlur={handlePhoneBlur}
+                {...getTextInputProps()}
               />
             </Animated.View>
           </Animated.View>
@@ -544,14 +611,37 @@ const RegisterForm = ({ onRegister, onSwitchToLogin }) => {
                 placeholder="Password"
                 placeholderTextColor="#a0a0a0"
                 value={password}
-                onChangeText={setPassword}
+                onChangeText={handlePasswordChange}
                 secureTextEntry
                 onFocus={handlePasswordFocus}
                 onBlur={handlePasswordBlur}
+                {...getTextInputProps()}
               />
             </Animated.View>
           </Animated.View>
         </View>
+        
+        {password.length > 0 && (
+          <View style={styles.passwordStrengthContainer}>
+            <View style={styles.strengthIndicatorContainer}>
+              <View style={[styles.strengthBar, { width: `${(passwordStrength / 2) * 100}%`, backgroundColor: getPasswordStrengthColor() }]} />
+            </View>
+            {passwordStrength > 0 && (
+              <Text style={[styles.strengthText, { color: getPasswordStrengthColor() }]}>
+                {getPasswordStrengthText()}
+              </Text>
+            )}
+            <View style={styles.requirementsContainer}>
+              <Text style={styles.requirementsTitle}>Password must contain:</Text>
+              <Text style={[styles.requirement, password.length >= 8 && styles.requirementMet]}>
+                {password.length >= 8 ? '✓' : '○'} At least 8 characters
+              </Text>
+              <Text style={[styles.requirement, /[a-z]/.test(password) && styles.requirementMet]}>
+                {/[a-z]/.test(password) ? '✓' : '○'} Lowercase letter (a-z)
+              </Text>
+            </View>
+          </View>
+        )}
         
         <Animated.View style={{ transform: [{ scale: buttonScale }], width: '100%', marginTop: 24 }}>
           <TouchableOpacity 
@@ -561,7 +651,7 @@ const RegisterForm = ({ onRegister, onSwitchToLogin }) => {
             onPressOut={handlePressOut}
           >
             <LinearGradient
-              colors={['#43cea2', '#185a9d']}
+              colors={['#00377A', '#19508c']}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 0 }}
               style={styles.buttonGradient}
@@ -580,8 +670,6 @@ const RegisterForm = ({ onRegister, onSwitchToLogin }) => {
   );
 };
 
-const { width } = Dimensions.get('window');
-
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -596,10 +684,10 @@ const styles = StyleSheet.create({
     bottom: 0,
   },
   formContainer: {
-    width: width * 0.9,
+    width: wp(90),
     maxWidth: 400,
-    padding: 24,
-    borderRadius: 16,
+    padding: spacing.xxl,
+    borderRadius: borderRadius.lg,
     backgroundColor: 'rgba(30, 35, 60, 0.85)',
     shadowColor: "#000",
     shadowOffset: {
@@ -611,25 +699,25 @@ const styles = StyleSheet.create({
     elevation: 10,
   },
   title: {
-    fontSize: 28,
+    fontSize: fontSize.huge,
     fontWeight: 'bold',
     color: '#fff',
-    marginBottom: 8,
+    marginBottom: spacing.sm,
     textAlign: 'center',
   },
   subtitle: {
-    fontSize: 16,
+    fontSize: fontSize.lg,
     color: '#d1d1d1',
-    marginBottom: 28,
+    marginBottom: spacing.xxxl,
     textAlign: 'center',
   },
   inputWrapper: {
-    marginBottom: 12,
+    marginBottom: spacing.md,
   },
   inputContainer: {
-    height: 55,
+    height: getInputHeight(),
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: borderRadius.lg,
     overflow: 'hidden',
     shadowColor: "#1e233c",
     shadowOffset: {
@@ -643,14 +731,14 @@ const styles = StyleSheet.create({
   input: {
     height: '100%',
     width: '100%',
-    paddingHorizontal: 18,
-    fontSize: 16,
+    paddingHorizontal: getInputPadding().horizontal,
+    fontSize: fontSize.lg,
     color: '#fff',
   },
   button: {
-    marginTop: 12,
-    height: 55,
-    borderRadius: 12,
+    marginTop: spacing.md,
+    height: getButtonHeight(),
+    borderRadius: borderRadius.lg,
     overflow: 'hidden',
   },
   buttonGradient: {
@@ -661,24 +749,66 @@ const styles = StyleSheet.create({
   },
   buttonText: {
     color: '#fff',
-    fontSize: 18,
+    fontSize: fontSize.xl,
     fontWeight: 'bold',
     letterSpacing: 0.5,
   },
   switchContainer: {
     flexDirection: 'row',
     justifyContent: 'center',
-    marginTop: 24,
+    marginTop: spacing.xxl,
   },
   switchTextLight: {
-    fontSize: 14,
+    fontSize: fontSize.md,
     color: '#d1d1d1',
   },
   switchTextBold: {
-    fontSize: 14,
-    color: '#43cea2',
+    fontSize: fontSize.md,
+    color: '#00377A',
     fontWeight: 'bold',
-  }
+  },
+  passwordStrengthContainer: {
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  strengthIndicatorContainer: {
+    height: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    borderRadius: 2,
+    overflow: 'hidden',
+    marginBottom: spacing.xs,
+  },
+  strengthBar: {
+    height: '100%',
+    borderRadius: 2,
+    transition: 'all 0.3s ease',
+  },
+  strengthText: {
+    fontSize: fontSize.sm,
+    fontWeight: 'bold',
+    marginBottom: spacing.sm,
+    textAlign: 'right',
+  },
+  requirementsContainer: {
+    marginTop: spacing.sm,
+    padding: spacing.md,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderRadius: borderRadius.md,
+  },
+  requirementsTitle: {
+    fontSize: fontSize.sm,
+    color: '#d1d1d1',
+    marginBottom: spacing.xs,
+    fontWeight: '600',
+  },
+  requirement: {
+    fontSize: fontSize.sm,
+    color: '#999',
+    marginBottom: 4,
+  },
+  requirementMet: {
+    color: '#00cc66',
+  },
 });
 
 export default RegisterForm;

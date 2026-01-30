@@ -14,6 +14,7 @@ import {
   ScrollView
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { getKeyboardAvoidingViewProps, getTextInputProps } from '../utils/keyboardUtils';
 
 const ConnectionForm = ({
   cameraName,
@@ -80,72 +81,82 @@ const ConnectionForm = ({
       visible={true}
       onRequestClose={handleCancel}
     >
-      <View style={styles.modalContainer}>
-        <View style={styles.formContainer}>
-          <View style={styles.formCard}>
-            <View style={styles.header}>
-              <Text style={styles.title}>Add New Camera</Text>
-              <TouchableOpacity style={styles.closeButton} onPress={handleCancel}>
-                <Ionicons name="close" size={26} color="#002552" />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>Camera Name</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Enter camera name"
-                  placeholderTextColor="#999"
-                  value={cameraName}
-                  onChangeText={setCameraName}
-                />
-              </View>
-
-              <View style={styles.inputGroup}>
-                <View style={styles.labelRow}>
-                  <Text style={styles.label}>IP Address</Text>
-                </View>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Enter IP address"
-                  placeholderTextColor="#999"
-                  value={cameraIP}
-                  onChangeText={(text) => {
-                    setCameraIP(text);
-                    setIpError('');
-                  }}
-                  autoCapitalize="none"
-                  keyboardType="url"
-                />
-                {ipError ? <Text style={styles.errorText}>{ipError}</Text> : null}
-              </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>Location</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Enter location"
-                  placeholderTextColor="#999"
-                  value={cameraLocation}
-                  onChangeText={setCameraLocation}
-                />
-              </View>
-
-              <View style={styles.buttonContainer}>
-                <TouchableOpacity
-                  style={styles.addButton}
-                  onPress={handleConnectPress}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.addButtonText}>Add Camera</Text>
+      <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+        <View style={styles.modalContainer}>
+          <KeyboardAvoidingView
+            {...getKeyboardAvoidingViewProps()}
+            style={styles.formContainer}
+          >
+            <View style={styles.formCard}>
+              <View style={styles.header}>
+                <Text style={styles.title}>Add New Camera</Text>
+                <TouchableOpacity style={styles.closeButton} onPress={handleCancel}>
+                  <Ionicons name="close" size={26} color="#002552" />
                 </TouchableOpacity>
               </View>
-            </ScrollView>
-          </View>
+
+              <ScrollView 
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                <View style={styles.inputGroup}>
+                  <Text style={styles.label}>Camera Name</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Enter camera name"
+                    placeholderTextColor="#999"
+                    value={cameraName}
+                    onChangeText={setCameraName}
+                    {...getTextInputProps()}
+                  />
+                </View>
+
+                <View style={styles.inputGroup}>
+                  <View style={styles.labelRow}>
+                    <Text style={styles.label}>IP Address</Text>
+                  </View>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Enter IP address"
+                    placeholderTextColor="#999"
+                    value={cameraIP}
+                    onChangeText={(text) => {
+                      setCameraIP(text);
+                      setIpError('');
+                    }}
+                    autoCapitalize="none"
+                    keyboardType="url"
+                    {...getTextInputProps()}
+                  />
+                  {ipError ? <Text style={styles.errorText}>{ipError}</Text> : null}
+                </View>
+
+                <View style={styles.inputGroup}>
+                  <Text style={styles.label}>Location</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Enter location"
+                    placeholderTextColor="#999"
+                    value={cameraLocation}
+                    onChangeText={setCameraLocation}
+                    {...getTextInputProps()}
+                  />
+                </View>
+
+                <View style={styles.buttonContainer}>
+                  <TouchableOpacity
+                    style={styles.addButton}
+                    onPress={handleConnectPress}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.addButtonText}>Add Camera</Text>
+                  </TouchableOpacity>
+                </View>
+              </ScrollView>
+            </View>
+          </KeyboardAvoidingView>
         </View>
-        
-      </View>
+      </TouchableWithoutFeedback>
     </Modal>
   );
 };

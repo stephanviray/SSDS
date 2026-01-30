@@ -13,20 +13,74 @@ import {
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import notificationService from '../services/NotificationService';
+import FirebaseAuthService from '../services/FirebaseAuthService';
 
 const { width } = Dimensions.get('window');
 const SCALE = Math.min(Math.max(width / 375, 0.9), 1.2);
 
-const NotificationsScreen = ({ onClose }) => {
+const NotificationsScreen = ({ onClose, currentUser }) => {
   const [notifications, setNotifications] = useState([]);
+  const [filteredNotifications, setFilteredNotifications] = useState([]);
   const [showConfirmClear, setShowConfirmClear] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(new Set());
+  const [currentTime, setCurrentTime] = useState(new Date());
+
+  // Filter notifications based on camera access
+  const filterNotificationsByCameraAccess = async (notifications) => {
+    if (!currentUser?.username) {
+      console.log('⚠️ No current user, showing all notifications');
+      return notifications;
+    }
+
+    try {
+      // Use FirebaseAuthService to check camera access
+      const firebaseAuth = new FirebaseAuthService();
+      
+      const filteredNotifications = [];
+      
+      for (const notification of notifications) {
+        // Check if notification has camera IP
+        if (notification.cameraIP || notification.cameraId) {
+          const cameraIP = notification.cameraIP || notification.cameraId;
+          
+          // Check if user has access to this camera
+          const hasAccess = await firebaseAuth.userHasCameraAccess(currentUser.username, cameraIP);
+          
+          if (hasAccess) {
+            filteredNotifications.push(notification);
+            console.log(`✅ Notification ${notification.id} allowed for ${currentUser.username} (camera: ${cameraIP})`);
+          } else {
+            console.log(`🚫 Notification ${notification.id} blocked for ${currentUser.username} (camera: ${cameraIP})`);
+          }
+        } else {
+          // If no camera IP, allow the notification (for backward compatibility)
+          filteredNotifications.push(notification);
+          console.log(`⚠️ Notification ${notification.id} has no camera IP, allowing by default`);
+        }
+      }
+      
+      console.log(`🔍 Filtered notifications: ${filteredNotifications.length}/${notifications.length} for user ${currentUser.username}`);
+      return filteredNotifications;
+    } catch (error) {
+      console.error('Error filtering notifications:', error);
+      // Return all notifications if filtering fails (fail-open for user experience)
+      return notifications;
+    }
+  };
 
   // Initialize notification service and load notifications
   useEffect(() => {
     const initializeNotifications = async () => {
       try {
+        console.log('🔍 Initializing notifications...');
+        console.log('🔍 Notification service before init:', notificationService);
+        console.log('🔍 Initialize method:', typeof notificationService.initialize);
+        
         await notificationService.initialize();
+        console.log('✅ Notification service initialized successfully');
+        
         const loadedNotifications = notificationService.getNotifications();
         console.log('📱 Loaded notifications:', loadedNotifications.length, loadedNotifications.map(n => n.id));
         
@@ -40,6 +94,10 @@ const NotificationsScreen = ({ onClose }) => {
         }
         
         setNotifications(uniqueNotifications);
+        
+        // Filter notifications based on camera access
+        const filtered = await filterNotificationsByCameraAccess(uniqueNotifications);
+        setFilteredNotifications(filtered);
         setIsLoading(false);
       } catch (error) {
         console.error('Error initializing notifications:', error);
@@ -50,7 +108,7 @@ const NotificationsScreen = ({ onClose }) => {
     initializeNotifications();
 
     // Set up real-time notification listeners
-    const handleNewNotification = (notification) => {
+    const handleNewNotification = async (notification) => {
       console.log('📱 New notification received:', notification.id, notification.title);
       setNotifications(prev => {
         // Check if notification already exists to prevent duplicates
@@ -61,20 +119,42 @@ const NotificationsScreen = ({ onClose }) => {
         }
         return [notification, ...prev];
       });
+      
+      // Filter the new notification and add to filtered list if authorized
+      const filtered = await filterNotificationsByCameraAccess([notification]);
+      if (filtered.length > 0) {
+        setFilteredNotifications(prev => {
+          const exists = prev.some(n => n.id === notification.id);
+          if (exists) return prev;
+          return [notification, ...prev];
+        });
+      }
     };
 
     const handleNotificationRead = (notification) => {
       setNotifications(prev => 
         prev.map(n => n.id === notification.id ? { ...n, read: true } : n)
       );
+      setFilteredNotifications(prev => 
+        prev.map(n => n.id === notification.id ? { ...n, read: true } : n)
+      );
     };
 
     const handleAllNotificationsRead = () => {
       setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+      setFilteredNotifications(prev => prev.map(n => ({ ...n, read: true })));
     };
 
     const handleNotificationsCleared = () => {
       setNotifications([]);
+      setFilteredNotifications([]);
+    };
+
+    const handleNotificationsDeleted = (ids) => {
+      setNotifications(prev => prev.filter(n => !ids.includes(n.id)));
+      setFilteredNotifications(prev => prev.filter(n => !ids.includes(n.id)));
+      setSelectedIds(new Set());
+      setSelectionMode(false);
     };
 
     // Add listeners
@@ -82,6 +162,7 @@ const NotificationsScreen = ({ onClose }) => {
     notificationService.addListener('notification_read', handleNotificationRead);
     notificationService.addListener('all_notifications_read', handleAllNotificationsRead);
     notificationService.addListener('notifications_cleared', handleNotificationsCleared);
+    notificationService.addListener('notifications_deleted', handleNotificationsDeleted);
 
     // Cleanup listeners on unmount
     return () => {
@@ -89,11 +170,59 @@ const NotificationsScreen = ({ onClose }) => {
       notificationService.removeListener('notification_read', handleNotificationRead);
       notificationService.removeListener('all_notifications_read', handleAllNotificationsRead);
       notificationService.removeListener('notifications_cleared', handleNotificationsCleared);
+      notificationService.removeListener('notifications_deleted', handleNotificationsDeleted);
     };
   }, []);
 
+  // Re-filter notifications when currentUser changes
+  useEffect(() => {
+    if (notifications.length > 0) {
+      const reFilterNotifications = async () => {
+        const filtered = await filterNotificationsByCameraAccess(notifications);
+        setFilteredNotifications(filtered);
+      };
+      reFilterNotifications();
+    }
+  }, [currentUser]);
+
+  // Real-time timestamp updates
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentTime(new Date());
+    }, 1000); // Update every second
+
+    return () => clearInterval(timer);
+  }, []);
+
+  // Format time with real-time updates
+  const formatTime = (dateString) => {
+    const date = new Date(dateString);
+    const diff = currentTime - date;
+    const seconds = Math.floor(diff / 1000);
+    const minutes = Math.floor(diff / 60000);
+    const hours = Math.floor(diff / 3600000);
+    const days = Math.floor(diff / 86400000);
+
+    if (seconds < 10) return 'Just now';
+    if (seconds < 60) return `${seconds} second${seconds > 1 ? 's' : ''} ago`;
+    if (minutes < 1) return 'Just now';
+    if (minutes < 60) return `${minutes} minute${minutes > 1 ? 's' : ''} ago`;
+    if (hours < 24) return `${hours} hour${hours > 1 ? 's' : ''} ago`;
+    if (days < 7) return `${days} day${days > 1 ? 's' : ''} ago`;
+    
+    return date.toLocaleDateString();
+  };
+
+  // Check if notification is very recent (for visual effects)
+  const isVeryRecent = (dateString) => {
+    const date = new Date(dateString);
+    const diff = currentTime - date;
+    const seconds = Math.floor(diff / 1000);
+    return seconds < 30; // Less than 30 seconds old
+  };
+
   const handleClearAll = () => {
-    if (!notifications || notifications.length === 0) return;
+    if (!filteredNotifications || filteredNotifications.length === 0) return;
     setShowConfirmClear(true);
   };
 
@@ -109,9 +238,20 @@ const NotificationsScreen = ({ onClose }) => {
 
   const handleMarkAsRead = async (notificationId) => {
     try {
-      await notificationService.markAsRead(notificationId);
+      console.log('🔍 Attempting to mark notification as read:', notificationId);
+      console.log('🔍 Notification service:', notificationService);
+      console.log('🔍 Mark as read method:', typeof notificationService.markAsRead);
+      
+      if (!notificationService || typeof notificationService.markAsRead !== 'function') {
+        throw new Error('Notification service or markAsRead method not available');
+      }
+      
+      const result = await notificationService.markAsRead(notificationId);
+      console.log('✅ Notification marked as read successfully:', result);
+      // The markAsRead method already triggers the notification_read event
     } catch (error) {
-      console.error('Error marking notification as read:', error);
+      console.error('❌ Error marking notification as read:', error);
+      console.error('❌ Error details:', error.message, error.stack);
     }
   };
 
@@ -165,6 +305,7 @@ const NotificationsScreen = ({ onClose }) => {
   const handleMarkAllAsRead = async () => {
     try {
       await notificationService.markAllAsRead();
+      // The markAllAsRead method already triggers the all_notifications_read event
     } catch (error) {
       console.error('Error marking all notifications as read:', error);
     }
@@ -273,57 +414,59 @@ const NotificationsScreen = ({ onClose }) => {
     }
   };
 
+  const toggleSelect = (id) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
   const renderNotification = (notification) => {
     const levelColors = getLevelColors(notification.level);
     const isUnread = !notification.read;
+    const isSelected = selectedIds.has(notification.id);
     
     return (
       <TouchableOpacity 
-        style={styles.notificationItem}
-        onPress={() => handleNotificationPress(notification)}
+        style={[styles.notificationItem, selectionMode && isSelected && styles.selectedItem]}
+        onPress={() => selectionMode ? toggleSelect(notification.id) : handleNotificationPress(notification)}
+        onLongPress={() => { setSelectionMode(true); toggleSelect(notification.id); }}
         activeOpacity={0.7}
       >
         <View style={[ 
           styles.card,
-          { backgroundColor: levelColors.background },
-          isUnread && styles.unreadCard
+          { backgroundColor: levelColors.background }
         ]}>
+          {Boolean(selectionMode) && (
+            <View style={styles.checkboxWrap}>
+              <Ionicons name={isSelected ? 'checkbox' : 'square-outline'} size={18} color="#FFFFFF" />
+            </View>
+          )}
           <View style={styles.cardHeaderRow}>
             <View style={styles.titleRow}>
-              <Ionicons 
-                name={getNotificationIcon(notification)} 
-                size={16} 
-                color="#FFFFFF" 
-                style={styles.notificationIcon}
-              />
               <Text style={[styles.cardTitle, { color: '#FFFFFF' }]}>
                 {notification.title}
               </Text>
-              {isUnread && <View style={styles.unreadDot} />}
             </View>
-            <Text style={[styles.cardTime, { color: '#FFFFFF' }]}>
-              {notification.time}
-            </Text>
+            <View style={styles.timeContainer}>
+              <Text style={[styles.cardTime, { color: '#FFFFFF' }]}>
+                {formatTime(notification.timestamp)}
+              </Text>
+            </View>
           </View>
           <Text style={[styles.cardMessage, { color: '#FFFFFF' }]}>
             {notification.message}
           </Text>
-          {notification.location && (
-            <View style={styles.locationRow}>
-              <Ionicons name="location-outline" size={12} color="#FFFFFF" />
-              <Text style={[styles.locationText, { color: '#FFFFFF' }]}>
-                {notification.location}
-              </Text>
-            </View>
-          )}
-          {notification.confidenceLevel && (
+
+          {Boolean(notification.confidenceLevel) && (
             <View style={styles.confidenceRow}>
               <Text style={[styles.confidenceText, { color: '#FFFFFF' }]}>
                 Confidence: {(notification.confidenceLevel * 100).toFixed(1)}%
               </Text>
             </View>
           )}
-          {(notification.driveFolderUrl || notification.imageUrl) && (
+          {Boolean(notification.driveFolderUrl || notification.imageUrl) && (
             <View style={styles.clickableIndicator}>
               <Ionicons name="open-outline" size={12} color="#FFFFFF" />
               <Text style={[styles.clickableText, { color: '#FFFFFF' }]}>
@@ -343,22 +486,33 @@ const NotificationsScreen = ({ onClose }) => {
         <View style={styles.header}>
           <Text style={styles.headerTitle}>Notifications</Text>
           <View style={styles.headerButtons}>
-            <TouchableOpacity 
-              onPress={handleClearAllData} 
-              style={styles.clearDataButton}
-            >
-              <Ionicons name="refresh-outline" size={20} color="#FF6B6B" />
+            {selectionMode ? (
+              <>
+                <TouchableOpacity 
+                  onPress={async () => {
+                    try {
+                      await notificationService.deleteNotifications(Array.from(selectedIds));
+                    } catch (e) {
+                      Alert.alert('Error', 'Failed to delete selected');
+                    }
+                  }}
+                  style={styles.clearAllButton}
+                >
+                  <Ionicons name="trash-outline" size={20} color="#FF3B30" />
+                </TouchableOpacity>
+                <TouchableOpacity 
+                  onPress={() => { setSelectionMode(false); setSelectedIds(new Set()); }}
+                  style={styles.clearAllButton}
+                >
+                </TouchableOpacity>
+              </>
+            ) : (
+              <>
+              <TouchableOpacity onPress={handleClearAll} style={[styles.clearAllButton, filteredNotifications.length === 0 && styles.disabledIconButton]} disabled={filteredNotifications.length === 0}>
+              <Ionicons name="trash-outline" size={20} color={filteredNotifications.length === 0 ? '#9AA5B1' : '#FF3B30'} />
             </TouchableOpacity>
-            <TouchableOpacity 
-              onPress={handleMarkAllAsRead} 
-              style={[styles.markReadButton, notifications.filter(n => !n.read).length === 0 && styles.disabledIconButton]} 
-              disabled={notifications.filter(n => !n.read).length === 0}
-            >
-              <Ionicons name="checkmark-done-outline" size={20} color={notifications.filter(n => !n.read).length === 0 ? '#9AA5B1' : '#4CAF50'} />
-            </TouchableOpacity>
-            <TouchableOpacity onPress={handleClearAll} style={[styles.clearAllButton, notifications.length === 0 && styles.disabledIconButton]} disabled={notifications.length === 0}>
-              <Ionicons name="trash-outline" size={20} color={notifications.length === 0 ? '#9AA5B1' : '#FF3B30'} />
-            </TouchableOpacity>
+              </>
+            )}
             <TouchableOpacity onPress={onClose} style={styles.closeButton}>
               <Ionicons name="close" size={24} color="#fff" />
             </TouchableOpacity>
@@ -372,15 +526,15 @@ const NotificationsScreen = ({ onClose }) => {
         showsVerticalScrollIndicator={false}
       >
 
-        {notifications.length === 0 ? (
+        {filteredNotifications.length === 0 ? (
           <View style={styles.emptyState}>
             <Ionicons name="notifications-off-outline" size={40} color="#9AA5B1" />
             <Text style={styles.emptyTitle}>No notifications</Text>
-            <Text style={styles.emptySubtitle}>You’re all caught up for now.</Text>
+            <Text style={styles.emptySubtitle}>You're all caught up for now.</Text>
           </View>
         ) : (
           <View style={styles.notificationsList}>
-            {notifications.map((notification) => (
+            {filteredNotifications.map((notification) => (
               <View key={notification.id}>
                 {renderNotification(notification)}
               </View>
@@ -440,7 +594,7 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    height: 100,
+    height: 70,
     zIndex: 10,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
@@ -453,15 +607,16 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: 16,
-    paddingTop: 35,
+    paddingTop: 0,
     backgroundColor: 'transparent',
     width: '100%',
-    height: 100,
+    height: 90,
   },
   headerTitle: {
     fontSize: 24,
     fontWeight: 'bold',
     color: '#fff',
+    top: -3,
   },
   headerButtons: {
     flexDirection: 'row',
@@ -474,15 +629,8 @@ const styles = StyleSheet.create({
   clearAllButton: {
     padding: 8,
   },
-  markReadButton: {
-    padding: 8,
-  },
-  testButton: {
-    padding: 8,
-  },
-  clearDataButton: {
-    padding: 8,
-  },
+
+  // removed markReadButton and clearDataButton styles
   clearAllTextButton: {
     paddingVertical: 8,
     paddingHorizontal: 12,
@@ -543,6 +691,15 @@ const styles = StyleSheet.create({
   notificationItem: {
     marginVertical: 4,
   },
+  selectedItem: {
+    opacity: 0.85,
+  },
+  checkboxWrap: {
+    position: 'absolute',
+    top: 100,
+    left: 270,
+    zIndex: 2,
+  },
   emptyState: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -582,10 +739,26 @@ const styles = StyleSheet.create({
     color: '#0B1220',
     paddingRight: 10,
   },
+  timeContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   cardTime: {
     fontSize: 12 * SCALE,
     fontWeight: '600',
     color: '#7A8699',
+  },
+  recentIndicator: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#FFD700',
+    shadowColor: '#FFD700',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.8,
+    shadowRadius: 4,
+    elevation: 4,
   },
   cardMessage: {
     fontSize: 13 * SCALE,

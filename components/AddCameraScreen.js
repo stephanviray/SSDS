@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, Image, ActivityIndicator } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, Image, ActivityIndicator, KeyboardAvoidingView, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import WifiManager from 'react-native-wifi-reborn';
 import WifiScanner from '../WifiScanner';
 import NetInfo from '@react-native-community/netinfo';
+import { getKeyboardAvoidingViewProps, getTextInputProps } from '../utils/keyboardUtils';
 
 const AddCameraScreen = ({ onClose, onCameraAdded }) => {
   const [ssid, setSsid] = useState('');
@@ -271,36 +271,46 @@ const AddCameraScreen = ({ onClose, onCameraAdded }) => {
   };
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Add Camera</Text>
-      
-      {/* Camera Details */}
-      <TextInput
-        style={styles.input}
-        placeholder="Camera Name"
-        value={cameraName}
-        onChangeText={setCameraName}
-        placeholderTextColor="#666"
-      />
+    <KeyboardAvoidingView 
+      {...getKeyboardAvoidingViewProps()}
+      style={styles.container}
+    >
+      <ScrollView 
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Text style={styles.title}>Add Camera</Text>
+        
+        {/* Camera Details */}
+        <TextInput
+          style={styles.input}
+          placeholder="Camera Name"
+          value={cameraName}
+          onChangeText={setCameraName}
+          placeholderTextColor="#666"
+          {...getTextInputProps()}
+        />
 
-      {/* IP Address Input */}
-      <View style={styles.ipContainer}>
-        <TextInput
-          style={[styles.input, styles.ipInput]}
-          placeholder="Camera IP Address"
-          value={ipAddress}
-          onChangeText={setIpAddress}
-          placeholderTextColor="#666"
-        />
-        <TextInput
-          style={[styles.input, styles.portInput]}
-          placeholder="Port"
-          value={port}
-          onChangeText={setPort}
-          keyboardType="numeric"
-          placeholderTextColor="#666"
-        />
-      </View>
+        {/* IP Address Input */}
+        <View style={styles.ipContainer}>
+          <TextInput
+            style={[styles.input, styles.ipInput]}
+            placeholder="Camera IP Address"
+            value={ipAddress}
+            onChangeText={setIpAddress}
+            placeholderTextColor="#666"
+            {...getTextInputProps()}
+          />
+          <TextInput
+            style={[styles.input, styles.portInput]}
+            placeholder="Port"
+            value={port}
+            onChangeText={setPort}
+            keyboardType="numeric"
+            placeholderTextColor="#666"
+            {...getTextInputProps()}
+          />
+        </View>
 
       {/* Network Scan Section */}
       <View style={styles.scanSection}>
@@ -408,7 +418,7 @@ const AddCameraScreen = ({ onClose, onCameraAdded }) => {
               {smokeDetected && (
                 <View style={styles.smokeAlert}>
                   <Text style={styles.smokeAlertText}>
-                    🔥 Smoke Detected!
+                     Smoke Detected!
                   </Text>
                 </View>
               )}
@@ -432,19 +442,22 @@ const AddCameraScreen = ({ onClose, onCameraAdded }) => {
         <Text style={styles.buttonText}>Add Camera</Text>
       </TouchableOpacity>
 
-      <TouchableOpacity style={styles.closeButton} onPress={onClose}>
-        <Ionicons name="close-circle" size={20} color="#FF3B30" />
-        <Text style={styles.closeButtonText}>Close</Text>
-      </TouchableOpacity>
-    </View>
+        <TouchableOpacity style={styles.closeButton} onPress={onClose}>
+          <Ionicons name="close-circle" size={20} color="#FF3B30" />
+          <Text style={styles.closeButtonText}>Close</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    padding: 24,
     backgroundColor: '#121212',
+  },
+  scrollContent: {
+    padding: 24,
   },
   title: {
     fontSize: 24,

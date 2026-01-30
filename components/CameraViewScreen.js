@@ -4,15 +4,16 @@ import {
   Text, 
   StyleSheet, 
   TouchableOpacity, 
-  SafeAreaView,
   StatusBar,
   Animated,
   Dimensions
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import WebViewCameraStream from './WebViewCameraStream';
+import SocketIOCameraView from './SocketIOCameraView';
 
-const { width, height } = Dimensions.get('window');
+const { height } = Dimensions.get('window');
 
 const CameraViewScreen = ({ 
   camera, 
@@ -72,8 +73,8 @@ const CameraViewScreen = ({
         {/* Header */}
         <View style={styles.header}>
         <TouchableOpacity onPress={onClose} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color="#fff" />
-          <Text style={styles.backText}>Back</Text>
+          <Ionicons name="chevron-back" size={24} color="#fff" />
+          <Text style={styles.backText}></Text>
         </TouchableOpacity>
         
         <Text style={styles.title}>
@@ -84,10 +85,17 @@ const CameraViewScreen = ({
         </View>
 
         {/* Camera Stream */}
+        {/* Try SocketIOCameraView instead of WebView if having connection issues */}
+        <SocketIOCameraView 
+          camera={camera}
+          isVisible={isVisible}
+        />
+        {/* Uncomment below to use WebView version:
         <WebViewCameraStream 
           camera={camera}
           isVisible={isVisible}
         />
+        */}
       </SafeAreaView>
     </Animated.View>
   );
@@ -112,8 +120,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingVertical: 16,
-    backgroundColor: 'rgba(0,0,0,0.95)',
+    paddingVertical: 12,
+    backgroundColor: '#0B1220',
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255,255,255,0.1)',
     shadowColor: '#000',
@@ -131,7 +139,7 @@ const styles = StyleSheet.create({
     flex: 1,
     padding: 8,
     borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: 'rgba(255, 255, 255, 0)',
   },
   backText: {
     color: '#fff',
@@ -144,6 +152,7 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '600',
     flex: 2,
+    left: -5,
     textAlign: 'center',
     textShadowColor: 'rgba(0,0,0,0.5)',
     textShadowOffset: { width: 0, height: 1 },

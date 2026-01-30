@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, ScrollView, Alert, ActivityIndicator } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import API_CONFIG from '../api-config';
 
 const fetchWithTimeout = async (url, options = {}, timeoutMs = 8000) => {
@@ -33,8 +32,18 @@ const ShareDeviceScreen = ({ onBack, currentUser, users = [], onUsersChange, onC
   const [selectIndex, setSelectIndex] = useState(0);
   const [actionLoadingId, setActionLoadingId] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const ownCameras = useMemo(() => (currentUser?.cameras || []), [currentUser?.cameras]);
-  const canShare = !!currentUser?.username && !!targetUsername && ownCameras.length > 0 && !submitting;
+  const [cameraSelected, setCameraSelected] = useState(false);
+  const ownCameras = useMemo(() => {
+    const cameras = currentUser?.cameras || [];
+    // Filter out share requests and invalid camera objects
+    return cameras.filter(cam => 
+      cam && 
+      cam.requestType !== 'share' && 
+      !cam.pending &&
+      (cam.ip || cam.ipAddress || cam.ip_address)
+    );
+  }, [currentUser?.cameras]);
+  const canShare = !!currentUser?.username && !!targetUsername && ownCameras.length > 0 && !submitting && cameraSelected;
 
   // Load pending share requests for this user from Google Sheets (serverless)
   useEffect(() => {
@@ -204,7 +213,7 @@ const ShareDeviceScreen = ({ onBack, currentUser, users = [], onUsersChange, onC
           <TouchableOpacity onPress={onBack} style={styles.backButton}>
             <Ionicons name="chevron-back" size={26} color="#fff" />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Share the device</Text>
+          <Text style={styles.headerTitle}>Share Device</Text>
           <View style={{ width: 26 }} />
         </View>
       </BlurView>
@@ -221,9 +230,6 @@ const ShareDeviceScreen = ({ onBack, currentUser, users = [], onUsersChange, onC
             value={targetUsername}
             onChangeText={setTargetUsername}
           />
-          <TouchableOpacity style={styles.menuButton}>
-            <Ionicons name="ellipsis-horizontal" size={18} color="#fff" />
-          </TouchableOpacity>
         </View>
 
         {ownCameras.length > 0 ? (
@@ -231,13 +237,17 @@ const ShareDeviceScreen = ({ onBack, currentUser, users = [], onUsersChange, onC
             <View style={styles.userAvatar}>
               <Ionicons name="videocam" size={20} color="#0b0b0b" />
             </View>
-            <View style={styles.userInfo}>
-              <Text style={styles.userEmail}>{ownCameras[selectIndex]?.name || 'Camera'}</Text>
-              <Text style={styles.userLabel}>{ownCameras[selectIndex]?.ip || ''}</Text>
+            <View style={[styles.userInfo, !cameraSelected && { transform: [{ translateY: 6 }] }]}>
+              <Text style={styles.userEmail}>
+                {cameraSelected ? (ownCameras[selectIndex]?.name || 'Camera') : 'Select Camera'}
+              </Text>
+              <Text style={styles.userLabel}>
+                {cameraSelected ? (ownCameras[selectIndex]?.ip || ownCameras[selectIndex]?.ipAddress || ownCameras[selectIndex]?.ip_address || '') : ''}
+              </Text>
             </View>
             <View style={{ flexDirection: 'row' }}>
-              <TouchableOpacity onPress={() => setSelectIndex((selectIndex - 1 + ownCameras.length) % ownCameras.length)} style={styles.navBtn}><Ionicons name="chevron-back" size={16} color="#fff" /></TouchableOpacity>
-              <TouchableOpacity onPress={() => setSelectIndex((selectIndex + 1) % ownCameras.length)} style={styles.navBtn}><Ionicons name="chevron-forward" size={16} color="#fff" /></TouchableOpacity>
+              <TouchableOpacity onPress={() => { setCameraSelected(true); setSelectIndex((selectIndex - 1 + ownCameras.length) % ownCameras.length); }} style={styles.navBtn}><Ionicons name="chevron-back" size={16} color="#fff" /></TouchableOpacity>
+              <TouchableOpacity onPress={() => { setCameraSelected(true); setSelectIndex((selectIndex + 1) % ownCameras.length); }} style={styles.navBtn}><Ionicons name="chevron-forward" size={16} color="#fff" /></TouchableOpacity>
             </View>
           </View>
         ) : (
@@ -245,9 +255,11 @@ const ShareDeviceScreen = ({ onBack, currentUser, users = [], onUsersChange, onC
         )}
 
         <TouchableOpacity 
-          style={[styles.primaryButton, !canShare && { opacity: 0.6 }]}
+          style={[styles.primaryButton, !canShare && { opacity: 0.3, backgroundColor: '#003366' }]}
           disabled={!canShare}
+          activeOpacity={canShare ? 0.7 : 1}
           onPress={async () => {
+            if (!canShare) return;
             if (!currentUser?.username) {
               Alert.alert('Not logged in', 'Please login first.');
               return;
@@ -264,6 +276,10 @@ const ShareDeviceScreen = ({ onBack, currentUser, users = [], onUsersChange, onC
               Alert.alert('No cameras', 'Add a camera before sharing.');
               return;
             }
+            if (!cameraSelected) {
+              Alert.alert('No camera selected', 'Please select a camera to share.');
+              return;
+            }
             setSubmitting(true);
             const camera = ownCameras[selectIndex];
             const ok = await sendShareRequest(targetUsername, camera);
@@ -271,12 +287,13 @@ const ShareDeviceScreen = ({ onBack, currentUser, users = [], onUsersChange, onC
             if (ok) {
               Alert.alert('Request sent', `Share request sent to ${targetUsername}.`);
               setTargetUsername('');
+              setCameraSelected(false);
             } else {
               Alert.alert('Failed', 'Could not send share request. Check network/server and try again.');
             }
           }}
         >
-          {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Share selected camera</Text>}
+          {submitting ? <ActivityIndicator color="#fff" /> : <Text style={[styles.primaryButtonText, !canShare && { opacity: 0.5 }]}>Share</Text>}
         </TouchableOpacity>
 
         <Text style={styles.sectionHeading}>Requesting devices:</Text>
@@ -336,7 +353,7 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    height: 100,
+    height: 60,
     zIndex: 10,
     overflow: 'hidden'
   },
@@ -345,7 +362,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: 16,
-    paddingTop: 35
+    paddingTop: 12
   },
   backButton: {
     padding: 4
@@ -422,7 +439,7 @@ const styles = StyleSheet.create({
     fontSize: 12
   },
   primaryButton: {
-    backgroundColor: '#4B6BFB',
+    backgroundColor: '#00377A',
     paddingVertical: 12,
     paddingHorizontal: 22,
     borderRadius: 24,
@@ -491,7 +508,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#4B6BFB',
+    backgroundColor: '#00377A',
     alignItems: 'center',
     justifyContent: 'center',
     marginLeft: 8

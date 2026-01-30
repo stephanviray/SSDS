@@ -1,6 +1,5 @@
 import { NativeModules, Platform, PermissionsAndroid } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
-import WifiManager from 'react-native-wifi-reborn';
 
 // Check if we're running in bridgeless mode
 const isBridgeless = Object.keys(NativeModules).length === 0;

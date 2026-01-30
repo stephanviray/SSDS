@@ -17,7 +17,16 @@ const WebViewCameraStream = ({ camera, isVisible = true }) => {
   const cameraIP = camera.ip || camera.ipAddress || camera.ip_address;
   const cameraPort = camera.port || 3001;
   
+  // Debug: Log camera details
+  console.log('📷 WebViewCameraStream - Camera Details:', {
+    cameraIP,
+    cameraPort,
+    cameraName: camera.name,
+    fullCamera: camera
+  });
+  
   if (!cameraIP) {
+    console.error('❌ No camera IP address found');
     return (
       <View style={styles.container}>
         <Text style={styles.errorText}>No camera IP address found</Text>
@@ -26,6 +35,7 @@ const WebViewCameraStream = ({ camera, isVisible = true }) => {
   }
 
   const socketUrl = `http://${cameraIP}:${cameraPort}`;
+  console.log('🔌 Attempting to connect to Socket.IO at:', socketUrl);
 
   // HTML with Socket.IO client for camera streaming
   const html = `
@@ -51,16 +61,11 @@ const WebViewCameraStream = ({ camera, isVisible = true }) => {
           color: white;
           padding: 16px 20px;
           display: flex;
-          justify-content: space-between;
+          justify-content: flex-end;
           align-items: center;
           position: relative;
           z-index: 10;
           box-shadow: 0 2px 10px rgba(0,0,0,0.3);
-        }
-        #cameraName {
-          font-size: 20px;
-          font-weight: 600;
-          text-shadow: 0 1px 3px rgba(0,0,0,0.5);
         }
         #status {
           display: flex;
@@ -157,9 +162,6 @@ const WebViewCameraStream = ({ camera, isVisible = true }) => {
           #header {
             padding: 12px 16px;
           }
-          #cameraName {
-            font-size: 18px;
-          }
           #status {
             padding: 6px 10px;
           }
@@ -192,7 +194,6 @@ const WebViewCameraStream = ({ camera, isVisible = true }) => {
     </head>
     <body>
       <div id="header">
-        <div id="cameraName">${camera.name || 'Camera Stream'}</div>
         <div id="status">
           <div id="statusDot"></div>
           <div id="fpsCounter">0 FPS</div>
@@ -230,6 +231,8 @@ const WebViewCameraStream = ({ camera, isVisible = true }) => {
 
         socket.on('connect', () => {
           console.log('✅ Connected to Socket.IO camera server');
+          console.log('🔌 Socket ID:', socket.id);
+          console.log('🔌 Transport:', socket.io.engine.transport.name);
           isConnected = true;
           statusDot.classList.add('connected');
           loadingText.textContent = 'Connected! Waiting for video stream...';
@@ -257,13 +260,17 @@ const WebViewCameraStream = ({ camera, isVisible = true }) => {
         });
 
         socket.on('connect_error', (error) => {
-          console.log('❌ Socket.IO connection error:', error);
+          console.error('❌ Socket.IO connection error:', error);
+          console.error('❌ Error type:', error.type);
+          console.error('❌ Error message:', error.message);
+          console.error('❌ Error description:', error.description);
+          console.error('❌ URL attempted:', '${socketUrl}');
           loadingText.textContent = 'Connection failed. Check if camera server is running.';
           
           // Notify React Native
           window.ReactNativeWebView.postMessage(JSON.stringify({
             type: 'error',
-            message: 'Connection failed: ' + error.message
+            message: 'Connection failed: ' + error.message + ' (URL: ${socketUrl})'
           }));
         });
 
@@ -370,14 +377,14 @@ const WebViewCameraStream = ({ camera, isVisible = true }) => {
           break;
         case 'smoke_notification':
           // Handle smoke notification from WebView
-          console.log('🔔 Received smoke notification from WebView:', message.data);
+          console.log(' Received smoke notification from WebView:', message.data);
           if (message.data && message.data.data) {
             notificationService.addSmokeNotification(message.data.data);
           }
           break;
         case 'new_smoke_detection':
           // Handle smoke detection broadcast from WebView
-          console.log('🔥 Received smoke detection from WebView:', message.data);
+          console.log(' Received smoke detection from WebView:', message.data);
           if (message.data) {
             notificationService.addSmokeNotification(message.data);
           }

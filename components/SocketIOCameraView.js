@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, Alert, Image, ActivityIndicator } from 'react-native';
-import SocketIOClient from 'react-native-socket-io';
+import io from 'socket.io-client';
+import notificationService from '../services/NotificationService';
 
 const SocketIOCameraView = ({ camera, isVisible = true }) => {
   const [isConnected, setIsConnected] = useState(false);
@@ -12,6 +13,9 @@ const SocketIOCameraView = ({ camera, isVisible = true }) => {
   const socketRef = useRef(null);
   const frameCounter = useRef(0);
   const fpsInterval = useRef(null);
+  const lastFrameTime = useRef(0);
+  const pendingFrame = useRef(null);
+  const animationFrameId = useRef(null);
 
   useEffect(() => {
     if (!camera || !isVisible) return;
@@ -28,12 +32,21 @@ const SocketIOCameraView = ({ camera, isVisible = true }) => {
     const socketUrl = `http://${cameraIP}:${cameraPort}`;
     console.log('🔌 Connecting to Socket.IO camera at:', socketUrl);
 
-    // Create Socket.IO connection
+    // Create Socket.IO connection with optimized settings
     try {
-      socketRef.current = new SocketIOClient(socketUrl, {
-        transports: ['websocket', 'polling'],
+      socketRef.current = io(socketUrl, {
+        transports: ['websocket', 'polling'], // Prefer websocket for lower latency
         timeout: 10000,
-        forceNew: true
+        forceNew: true,
+        reconnection: true,
+        reconnectionAttempts: 5,
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 5000,
+        autoConnect: true,
+        // Performance optimizations
+        upgrade: true, // Upgrade to websocket ASAP
+        rememberUpgrade: true, // Remember websocket upgrade
+        perMessageDeflate: false // Disable compression for lower latency
       });
 
       const socket = socketRef.current;
@@ -53,17 +66,60 @@ const SocketIOCameraView = ({ camera, isVisible = true }) => {
 
       socket.on('connect_error', (error) => {
         console.log('❌ Socket.IO connection error:', error);
+        console.log('❌ Error details:', {
+          message: error.message,
+          description: error.description,
+          context: error.context,
+          type: error.type,
+          url: socketUrl
+        });
         setIsConnected(false);
         setIsLoading(false);
-        Alert.alert('Connection Error', 'Failed to connect to camera. Make sure the camera server is running.');
+        Alert.alert(
+          'Connection Error', 
+          `Failed to connect to camera at ${cameraIP}:${cameraPort}.\n\nError: ${error.message}\n\nMake sure:\n• Camera server is running\n• Device is on same network\n• Firewall allows connections`
+        );
       });
 
-      // Camera feed event handlers
+      // Optimized frame rendering with requestAnimationFrame
+      const updateFrame = () => {
+        const now = Date.now();
+        const timeSinceLastFrame = now - lastFrameTime.current;
+        
+        // Throttle to max 30 FPS for smooth performance (33ms between frames)
+        if (pendingFrame.current && timeSinceLastFrame >= 33) {
+          // Update state with new frame (batched by React)
+          setCurrentFrame(pendingFrame.current);
+          lastFrameTime.current = now;
+          pendingFrame.current = null;
+          frameCounter.current++;
+        }
+        
+        // Continue animation loop
+        animationFrameId.current = requestAnimationFrame(updateFrame);
+      };
+      
+      // Start animation loop
+      animationFrameId.current = requestAnimationFrame(updateFrame);
+
+      // Camera feed event handlers - just store frame, don't update immediately
       socket.on('camera_feed', (frameData) => {
         if (frameData && frameData.imageData) {
-          setCurrentFrame(`data:image/jpeg;base64,${frameData.imageData}`);
-          setSmokeDetected(frameData.detections && frameData.detections.length > 0);
-          frameCounter.current++;
+          // Store frame for next animation frame update
+          pendingFrame.current = `data:image/jpeg;base64,${frameData.imageData}`;
+          
+          const detected = frameData.detections && frameData.detections.length > 0;
+          setSmokeDetected(detected);
+          if (detected) {
+            // Send real-time notification immediately
+            notificationService.addSmokeNotification({
+              cameraId: camera?.name || 'camera',
+              location: camera?.location || '',
+              confidenceLevel: frameData.detections[0]?.confidence ?? 0.8,
+              imageUrl: null,
+              detectionId: frameData.detectionId || `frame_${Date.now()}`
+            });
+          }
         }
       });
 
@@ -73,6 +129,14 @@ const SocketIOCameraView = ({ camera, isVisible = true }) => {
         if (alertData.imageData) {
           setCurrentFrame(`data:image/jpeg;base64,${alertData.imageData}`);
         }
+        // Push notification immediately
+        notificationService.addSmokeNotification({
+          cameraId: camera?.name || 'camera',
+          location: camera?.location || '',
+          confidenceLevel: alertData?.confidence ?? 0.9,
+          imageUrl: alertData?.imageUrl || null,
+          detectionId: alertData?.detectionId || `alert_${Date.now()}`
+        });
       });
 
       // FPS counter
@@ -95,6 +159,9 @@ const SocketIOCameraView = ({ camera, isVisible = true }) => {
       }
       if (fpsInterval.current) {
         clearInterval(fpsInterval.current);
+      }
+      if (animationFrameId.current) {
+        cancelAnimationFrame(animationFrameId.current);
       }
     };
   }, [camera, isVisible]);
@@ -148,11 +215,13 @@ const SocketIOCameraView = ({ camera, isVisible = true }) => {
               source={{ uri: currentFrame }}
               style={styles.videoStream}
               resizeMode="contain"
+              fadeDuration={0}
+              cache="force-cache"
             />
             {smokeDetected && (
               <View style={styles.smokeAlert}>
                 <Text style={styles.smokeAlertText}>
-                  🔥 SMOKE DETECTED!
+                   SMOKE DETECTED!
                 </Text>
               </View>
             )}

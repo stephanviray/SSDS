@@ -1,4 +1,3 @@
-import { GoogleSheetsDB } from './google-database.js';
 import { GoogleDriveStorage } from './google-drive.js';
 import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
@@ -10,7 +9,6 @@ import {
 
 class SmokeDetectionService {
   constructor() {
-    this.googleDB = new GoogleSheetsDB('Smoke_Detection_Database');
     this.googleDrive = new GoogleDriveStorage(SMOKE_DETECTION_CONFIG.FOLDER_NAME);
     this.initialized = false;
     this.lastDetectionTimes = new Map(); // Track last detection time per camera
@@ -18,7 +16,7 @@ class SmokeDetectionService {
 
   async initialize() {
     try {
-      console.log('🔥 Initializing Smoke Detection Service...');
+      console.log(' Initializing Smoke Detection Service...');
       
       const dbInit = await this.googleDB.initialize();
       const driveInit = await this.googleDrive.initialize();
@@ -125,8 +123,8 @@ class SmokeDetectionService {
         timestamp
       });
       
-      console.log(`🔥 Smoke detected! Saving image: ${enhancedFilename}`);
-      console.log(`📊 Detection details:`, {
+      console.log(` Smoke detected! Saving image: ${enhancedFilename}`);
+      console.log(` Detection details:`, {
         camera: cameraId,
         location: location,
         confidence: `${Math.round(confidenceLevel * 100)}%`,

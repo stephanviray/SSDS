@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { 
   View, 
   StyleSheet, 
-  SafeAreaView, 
   StatusBar, 
   Text, 
   TouchableOpacity, 
@@ -14,37 +13,71 @@ import {
   Image,
   Animated,
   Easing,
-  Platform
+  Platform,
+  AppState,
+  TextInput
   
 } from 'react-native';
+import { 
+  scale, 
+  scaleFont, 
+  wp, 
+  hp, 
+  screenWidth, 
+  screenHeight,
+  isSmallScreen,
+  isLargeScreen,
+  getResponsivePadding,
+  getResponsiveFontSize,
+  getTouchTargetSize,
+  getCardWidth,
+  getCardHeight,
+  getNavItemWidth,
+  getNavHeight,
+  getHeaderHeight,
+  getAvatarSize,
+  getButtonHeight,
+  getButtonPadding,
+  getInputHeight,
+  getInputPadding,
+  spacing,
+  borderRadius,
+  fontSize,
+  iconSize
+} from './utils/responsive';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import useWebSocket from 'react-native-use-websocket';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
 import LoginForm from './components/LoginForm';
 import RegisterForm from './components/RegisterForm';
+import ForgotPasswordForm from './components/ForgotPasswordForm';
 import ConnectionForm from './components/ConnectionForm';
 import CameraView from './components/CameraView';
 import CameraViewScreen from './components/CameraViewScreen';
 import WifiSetupModal from './components/WifiSetupModal';
 import ProfileScreen from './components/ProfileScreen';
 import NotificationsScreen from './components/NotificationsScreen';
+import CustomAlert from './components/CustomAlert';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as FileSystem from 'expo-file-system';
 import { format } from 'date-fns';
-import recordingService from './components/RecordingService';
 import ShareDeviceScreen from './components/ShareDeviceScreen';
 import API_CONFIG from './api-config';
-import FixedGoogleSheetsAuth from './services/FixedGoogleSheetsAuth';
-import OAuth2GoogleSheetsAuth from './services/OAuth2GoogleSheetsAuth';
-import AutoWriteGoogleSheetsAuth from './services/AutoWriteGoogleSheetsAuth';
-import GOOGLE_SHEETS_CONFIG, { validateConfig } from './config/googleSheetsConfig';
+import { sha256Hex } from './services/SecurityUtils.js';
+import FIREBASE_CONFIG from './config/firebaseConfig';
+import FirebaseAuthService from './services/FirebaseAuthService';
 import notificationService from './services/NotificationService';
 import { useGoogleDriveMonitor } from './components/GoogleDriveMonitor';
-
-const { width } = Dimensions.get('window');
-const CARD_WIDTH = width * 0.85;
-const SPACING = width * 0.03;
+import io from 'socket.io-client';
+import cameraAuthService from './components/CameraAuthorizationService';
+import * as Location from 'expo-location';
+import * as Notifications from 'expo-notifications';
+import { Vibration } from 'react-native';
+// FCM removed - using Expo notifications only
+// Use responsive dimensions
+const CARD_WIDTH = getCardWidth();
+const SPACING = wp(3);
 
 // Use the API configuration
 const API_BASE_URL = API_CONFIG.BASE_URL;
@@ -64,6 +97,7 @@ const App = () => {
   const [users, setUsers] = useState([]);
   const [currentUser, setCurrentUser] = useState(null);
   const [showLogin, setShowLogin] = useState(true);
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [showAddCamera, setShowAddCamera] = useState(false);
   const [selectedCamera, setSelectedCamera] = useState(null);
   const [selectedCameras, setSelectedCameras] = useState([]);
@@ -72,6 +106,46 @@ const App = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [showWifiSetup, setShowWifiSetup] = useState(false);
   const [activeTab, setActiveTab] = useState('home');
+  const [currentLocation, setCurrentLocation] = useState(null);
+  const [locationPermission, setLocationPermission] = useState(false);
+  const loginRefreshDoneRef = useRef(false);
+  const lastAppStateRef = useRef(AppState.currentState || 'active');
+  const lastRefreshAtRef = useRef(0);
+  const refreshInFlightRef = useRef(false);
+  
+  // Custom Alert State
+  const [showCustomAlert, setShowCustomAlert] = useState(false);
+  const [alertData, setAlertData] = useState({
+    title: '',
+    message: '',
+    type: 'success',
+    buttons: []
+  });
+
+  // Helper function to show custom alerts
+  const showAlert = (title, message, type = 'success', buttons = []) => {
+    setAlertData({ title, message, type, buttons });
+    setShowCustomAlert(true);
+  };
+
+  // Improve typing visibility globally for all TextInput components
+  useEffect(() => {
+    try {
+      if (TextInput) {
+        // Initialize defaultProps if missing
+        if (!TextInput.defaultProps) TextInput.defaultProps = {};
+        TextInput.defaultProps.placeholderTextColor = '#9fb0c0';
+        TextInput.defaultProps.selectionColor = '#1E90FF';
+        TextInput.defaultProps.cursorColor = '#FFFFFF';
+        TextInput.defaultProps.keyboardAppearance = 'dark';
+        // Ensure text is visible by default if a screen forgets to style
+        TextInput.defaultProps.style = [
+          TextInput.defaultProps.style || {},
+          { color: '#ffffff' }
+        ];
+      }
+    } catch {}
+  }, []);
 
   // Google Drive monitoring
   const {
@@ -80,7 +154,7 @@ const App = () => {
     manualCheck,
     isMonitoring,
     status: driveStatus
-  } = useGoogleDriveMonitor(notificationService);
+  } = useGoogleDriveMonitor(notificationService, currentUser);
   const [webViewHTML, setWebViewHTML] = useState(`
    <!DOCTYPE html>
   <html>
@@ -187,7 +261,7 @@ const App = () => {
   </html>
 `);
   const tabBarAnimation = useRef(new Animated.Value(0)).current;
-  const [navBarWidth, setNavBarWidth] = useState(width);
+  const [navBarWidth, setNavBarWidth] = useState(screenWidth);
   const tabItemWidth = navBarWidth / 4;
   const indicatorWidth = tabItemWidth * 0.5;
 
@@ -291,91 +365,78 @@ const App = () => {
   // Handle pull-to-refresh
   const onRefresh = useCallback(() => {
     refreshCameraStatuses();
+    getCurrentLocation(); // Also refresh location
   }, [refreshCameraStatuses]);
 
-  // Initialize Google Sheets authentication on app start
+  // Initialize authentication (Firebase) on app start
   useEffect(() => {
+    // Restore persisted login session if available
+    const restoreSession = async () => {
+      try {
+        const stored = await AsyncStorage.getItem('current_user');
+        if (stored) {
+          const user = JSON.parse(stored);
+          if (user && user.username) {
+            setCurrentUser(user);
+            setShowLogin(false);
+            // Ensure post-login refresh runs once
+            loginRefreshDoneRef.current = false;
+          }
+        }
+      } catch {}
+    };
+    restoreSession();
+
     const initializeAuth = async () => {
       try {
-        // Validate Google Sheets configuration
-        const configValidation = validateConfig();
-        if (!configValidation.isValid) {
-          console.warn('Google Sheets config invalid:', configValidation.errors);
-          // Fall back to loading local users
-          await loadLocalUsers();
-          return;
-        }
-
-        // Try OAuth2 authentication first (full access), then fallback to API key
-        let authService;
+        console.log('🔑 Initializing Firebase authentication...');
         
-        if (GOOGLE_SHEETS_CONFIG.OAUTH2_ACCESS_TOKEN) {
-          console.log('🔑 Initializing OAuth2 Google Sheets authentication...');
-          authService = new OAuth2GoogleSheetsAuth(
-            GOOGLE_SHEETS_CONFIG.OAUTH2_ACCESS_TOKEN,
-            GOOGLE_SHEETS_CONFIG.SPREADSHEET_ID
-          );
-        } else {
-          console.log('🔑 Initializing Auto-Write Google Sheets authentication...');
-          authService = new AutoWriteGoogleSheetsAuth(
-            GOOGLE_SHEETS_CONFIG.API_KEY,
-            GOOGLE_SHEETS_CONFIG.SPREADSHEET_ID
-          );
-        }
-
-        // Test connection
-        const connectionTest = await authService.testConnection();
-        if (connectionTest.success) {
-          setGoogleSheetsAuth(authService);
-          
-          if (connectionTest.needsSetup) {
-            console.warn('⚠️ Google Sheets connected but needs setup');
-            console.log('📋 Active sheet:', connectionTest.activeSheet);
-            console.log('📋 Available sheets:', connectionTest.availableSheets?.join(', '));
-            console.log('🔧 Please add headers to your sheet for user data');
-            
-            // Show setup instructions
-            const setupInfo = authService.getSetupInstructions();
-            console.log('📝 Setup steps:', setupInfo.steps.join('\n'));
-            
-            await loadLocalUsers(); // Use local storage until setup is complete
-          } else {
-            // Load users from Google Sheets
-            await loadUsersFromSheets(authService);
-            console.log('✅ Google Sheets authentication fully initialized');
+        // Try Firebase Auth first
+        if (FIREBASE_CONFIG.USE_FIREBASE_AUTH) {
+          try {
+            const authService = new FirebaseAuthService();
+            const connectionTest = await authService.testConnection();
+            if (connectionTest.success) {
+              setGoogleSheetsAuth(authService);
+              const users = await authService.getUsersFromSheets();
+              setUsers(users);
+              console.log('✅ Firebase authentication initialized');
+              return;
+            }
+          } catch (firebaseError) {
+            console.warn('❌ Firebase Auth failed, falling back to simple service:', firebaseError.message);
           }
-        } else {
-          console.warn('❌ Google Sheets connection failed:', connectionTest.message);
-          await loadLocalUsers();
         }
+        
+        // Fallback to simple email service
+        console.log('📧 Using pure Firebase for auth...');
+        try {
+          const firebaseService = new FirebaseAuthService();
+          setGoogleSheetsAuth(firebaseService);
+          await loadUsersFromSheets(firebaseService);
+        } catch (e) {
+          console.error('Firebase init failed:', e?.message || String(e));
+          setGoogleSheetsAuth(null);
+          setUsers([]);
+        }
+        
       } catch (error) {
-        console.error('Error initializing Google Sheets auth:', error);
+        console.error('Error initializing auth:', error);
         await loadLocalUsers();
       }
     };
 
     const loadLocalUsers = async () => {
-      try {
-        const storedUsers = await AsyncStorage.getItem('users');
-        if (storedUsers) {
-          setUsers(JSON.parse(storedUsers));
-        }
-      } catch (error) {
-        console.error('Failed to load local users:', error);
-      }
+      // Local storage removed - users are now only stored in cloud
+      setUsers([]);
     };
 
     const loadUsersFromSheets = async (authService) => {
       try {
         const sheetsUsers = await authService.getUsersFromSheets();
         setUsers(sheetsUsers);
-        
-        // Backup to local storage
-        if (GOOGLE_SHEETS_CONFIG.BACKUP_TO_LOCAL_STORAGE) {
-          await AsyncStorage.setItem('users', JSON.stringify(sheetsUsers));
-        }
       } catch (error) {
-        console.error('Failed to load users from Google Sheets:', error);
+        console.error('Failed to load users from Firebase:', error);
         await loadLocalUsers();
       }
     };
@@ -385,28 +446,84 @@ const App = () => {
 
   // Initialize notification service
   useEffect(() => {
+    // Shared handler for updating notification count
+    const updateNotificationCount = async () => {
+      try {
+        const unreadCount = await notificationService.getFilteredUnreadCount(currentUser);
+        setNotificationCount(unreadCount);
+        console.log('🔔 Notification badge updated:', unreadCount);
+      } catch (error) {
+        console.error('Error updating notification count:', error);
+      }
+    };
+
     const initializeNotifications = async () => {
       try {
         await notificationService.initialize();
         console.log('✅ Notification service initialized');
+        // FCM token request removed - using Expo notifications only
         
-        // Set up notification listeners
-        const handleNewNotification = () => {
-          const unreadCount = notificationService.getUnreadCount();
-          setNotificationCount(unreadCount);
+        // Set up notification listeners - update count for ALL notification events
+        notificationService.addListener('new_notification', updateNotificationCount);
+        notificationService.addListener('notification_read', updateNotificationCount);
+        notificationService.addListener('all_notifications_read', updateNotificationCount);
+        notificationService.addListener('notifications_cleared', updateNotificationCount);
+        notificationService.addListener('notifications_deleted', updateNotificationCount);
+        
+        // Handle foreground notifications
+        const handleForegroundNotification = (notification) => {
+          console.log('📱 Foreground notification received:', notification.title);
+          // You can add custom foreground behavior here
+          // For example, show an immediate alert or navigate to camera view
         };
 
-        const handleNotificationRead = () => {
-          const unreadCount = notificationService.getUnreadCount();
-          setNotificationCount(unreadCount);
+        const handleSmokeDetectionForeground = (notification) => {
+          console.log('🚨 Smoke detection in foreground!', notification);
+          
+          // Vibrate for 5 seconds when smoke is detected
+          try {
+            // Use robust repeated pulses (~5s) for better reliability across Expo/Android/iOS
+            Vibration.vibrate([0, 1000, 200, 1000, 200, 1000, 200, 1000, 200, 1000], false);
+            console.log('📳 Vibration started for smoke detection');
+          } catch (vibrationError) {
+            console.warn('⚠️ Vibration failed:', vibrationError);
+          }
+          
+          // Show immediate alert for smoke detection
+          Alert.alert(
+            '🚨 Smoke Detected!',
+            `${notification.message}\nLocation: ${notification.location}\nConfidence: ${(notification.confidenceLevel * 100).toFixed(0)}%`,
+            [
+              { text: 'View Details', onPress: () => {
+                // Stop vibration when user interacts
+                try {
+                  Vibration.cancel();
+                  console.log('📳 Vibration cancelled by user action');
+                } catch (e) {
+                  console.warn('⚠️ Failed to cancel vibration:', e);
+                }
+                // Navigate to notifications screen or camera view
+                console.log('Navigate to notification details');
+              }},
+              { text: 'Dismiss', onPress: () => {
+                // Stop vibration when user dismisses
+                try {
+                  Vibration.cancel();
+                  console.log('📳 Vibration cancelled by user dismiss');
+                } catch (e) {
+                  console.warn('⚠️ Failed to cancel vibration:', e);
+                }
+              }, style: 'cancel' }
+            ],
+            { cancelable: false }
+          );
         };
 
-        notificationService.addListener('new_notification', handleNewNotification);
-        notificationService.addListener('notification_read', handleNotificationRead);
-        notificationService.addListener('all_notifications_read', handleNewNotification);
+        notificationService.addListener('foreground_notification', handleForegroundNotification);
+        notificationService.addListener('smoke_detection_foreground', handleSmokeDetectionForeground);
 
         // Set initial notification count
-        setNotificationCount(notificationService.getUnreadCount());
+        await updateNotificationCount();
 
       } catch (error) {
         console.error('❌ Failed to initialize notification service:', error);
@@ -414,19 +531,20 @@ const App = () => {
     };
 
     initializeNotifications();
+    
+    // Cleanup listeners on unmount
+    return () => {
+      notificationService.removeListener('new_notification', updateNotificationCount);
+      notificationService.removeListener('notification_read', updateNotificationCount);
+      notificationService.removeListener('all_notifications_read', updateNotificationCount);
+      notificationService.removeListener('notifications_cleared', updateNotificationCount);
+      notificationService.removeListener('notifications_deleted', updateNotificationCount);
+    };
   }, []);
 
-  // Save users to AsyncStorage whenever the users state changes
-  useEffect(() => {
-    const saveUsers = async () => {
-      try {
-        await AsyncStorage.setItem('users', JSON.stringify(users));
-      } catch (error) {
-        console.error('Failed to save users:', error);
-      }
-    };
-    saveUsers();
-  }, [users]);
+  // FCM background notifications removed - using Expo notifications only
+
+  // Local storage removed - users are now only stored in cloud
 
 // Disabled - using WebViewCameraStream instead
 // const fetchPreviewFrame = useCallback(async (camera) => {
@@ -434,27 +552,71 @@ const App = () => {
 //   return null;
 // }, []);
 // Add after other useEffects
-useEffect(() => {
-  // Preview loading disabled - now handled by WebViewCameraStream component
-  // const loadPreviews = async () => {
-  //   if (currentUser?.cameras) {
-  //     const frames = {};
-  //     for (const camera of currentUser.cameras) {
-  //       try {
-  //         const frame = await fetchPreviewFrame(camera);
-  //         if (frame) {
-  //           frames[camera.ip] = frame;
-  //         }
-  //       } catch (error) {
-  //         console.error('Error loading preview for camera:', camera.name, error);
-  //       }
-  //     }
-  //     setPreviewFrames(frames);
-  //   }
-  // };
+// Load a single preview frame per camera via temporary Socket.IO connection
+const loadPreviewForCamera = useCallback((camera) => {
+  return new Promise((resolve) => {
+    try {
+      const cameraIP = camera.ip || camera.ipAddress || camera.ip_address;
+      const cameraPort = camera.port || 3001;
+      if (!cameraIP) return resolve(null);
 
-  // loadPreviews();
-}, [currentUser?.cameras]);
+      const socketUrl = `http://${cameraIP}:${cameraPort}`;
+      const socket = io(socketUrl, {
+        transports: ['websocket', 'polling'],
+        timeout: 6000,
+        forceNew: true,
+      });
+
+      let settled = false;
+      const settle = (value) => {
+        if (settled) return;
+        settled = true;
+        try { socket.disconnect(); } catch {}
+        resolve(value || null);
+      };
+
+      const timeoutId = setTimeout(() => settle(null), 6500);
+
+      socket.on('connect_error', () => settle(null));
+      socket.on('disconnect', () => settle(null));
+
+      socket.on('camera_feed', (frameData) => {
+        if (frameData && frameData.imageData) {
+          clearTimeout(timeoutId);
+          settle(frameData.imageData);
+        }
+      });
+    } catch (e) {
+      resolve(null);
+    }
+  });
+}, []);
+
+// Kick off preview loading with limited concurrency
+useEffect(() => {
+  const run = async () => {
+    try {
+      const list = (currentUser?.cameras || []).filter(c => !c?.requestType && !c?.pending);
+      const pending = list.filter(c => !(previewFrames[c.ip || c.ipAddress || c.ip_address]));
+      if (pending.length === 0) return;
+
+      const concurrency = 2;
+      let index = 0;
+      const workers = new Array(Math.min(concurrency, pending.length)).fill(0).map(async () => {
+        while (index < pending.length) {
+          const current = pending[index++];
+          const frame = await loadPreviewForCamera(current);
+          if (frame) {
+            const key = current.ip || current.ipAddress || current.ip_address;
+            setPreviewFrames((prev) => ({ ...prev, [key]: frame }));
+          }
+        }
+      });
+      await Promise.all(workers);
+    } catch {}
+  };
+  run();
+}, [currentUser?.cameras, loadPreviewForCamera]);
 
   // Google Drive monitoring effect
   useEffect(() => {
@@ -469,12 +631,130 @@ useEffect(() => {
     };
   }, [currentUser, startMonitoring, stopMonitoring]);
 
+  // Helper: trigger a guarded refresh (debounced and non-reentrant)
+  const triggerGuardedRefresh = useCallback(async () => {
+    const now = Date.now();
+    if (refreshInFlightRef.current) return;
+    if (now - (lastRefreshAtRef.current || 0) < 2500) return; // debounce ~2.5s
+    refreshInFlightRef.current = true;
+    try {
+      await refreshCameraStatuses();
+    } catch {}
+    try { await manualCheck(); } catch {}
+    try { 
+      const filteredCount = await notificationService.getFilteredUnreadCount(currentUser);
+      setNotificationCount(filteredCount); 
+    } catch {}
+    lastRefreshAtRef.current = Date.now();
+    refreshInFlightRef.current = false;
+  }, [refreshCameraStatuses, manualCheck]);
+
+  // Update notification count when currentUser changes
+  useEffect(() => {
+    const updateNotificationCount = async () => {
+      if (currentUser) {
+        try {
+          const filteredCount = await notificationService.getFilteredUnreadCount(currentUser);
+          setNotificationCount(filteredCount);
+        } catch (error) {
+          console.error('Error updating notification count:', error);
+        }
+      }
+    };
+    
+    updateNotificationCount();
+  }, [currentUser]);
+
+  // One-time auto refresh right after login when user becomes available
+  useEffect(() => {
+    const run = async () => {
+      if (currentUser && !loginRefreshDoneRef.current) {
+        await triggerGuardedRefresh();
+        loginRefreshDoneRef.current = true;
+      }
+    };
+    run();
+  }, [currentUser, triggerGuardedRefresh]);
+
+  // Single refresh each time app returns to foreground (once per transition)
+  useEffect(() => {
+    const onAppStateChange = async (nextState) => {
+      const prev = lastAppStateRef.current;
+      lastAppStateRef.current = nextState;
+      if (prev && prev.match(/inactive|background/) && nextState === 'active' && currentUser) {
+        await triggerGuardedRefresh();
+      }
+    };
+    const sub = AppState.addEventListener('change', onAppStateChange);
+    return () => { try { sub.remove(); } catch {} };
+  }, [currentUser, triggerGuardedRefresh]);
+
+  // Get location when user logs in and update automatically
+  useEffect(() => {
+    if (currentUser && !showLogin) {
+      // Get phone location immediately
+      getCurrentLocation();
+      
+      // Update location every 5 minutes automatically
+      const locationInterval = setInterval(() => {
+        getCurrentLocation();
+      }, 5 * 60 * 1000); // 5 minutes
+      
+      return () => clearInterval(locationInterval);
+    }
+  }, [currentUser, showLogin]);
+
   // Handle bypass login for UI development
   const handleBypassLogin = (user) => {
     setCurrentUser(user);
+    setActiveTab('home'); // Reset to home tab after bypass login
   };
 
-  // Handle login with Google Sheets integration
+  // Update avatar handler
+  const handleChangeAvatar = async (base64OrDataUrl) => {
+    if (!currentUser?.username) return;
+    try {
+      // Prefer FirebaseAuthService if available for realtime DB sync
+      if (googleSheetsAuth && typeof googleSheetsAuth.updateUserProfileImage === 'function') {
+        const res = await googleSheetsAuth.updateUserProfileImage(currentUser.username, base64OrDataUrl);
+        if (!res || res.success === false) {
+          throw new Error(res?.message || 'Cloud update failed');
+        }
+      }
+
+      const updatedUser = { ...currentUser, profileImage: base64OrDataUrl };
+      setCurrentUser(updatedUser);
+      setUsers((prev) => prev.map(u => u.username === updatedUser.username ? updatedUser : u));
+      // Persist to session so it won't revert on reload
+      try { await AsyncStorage.setItem('current_user', JSON.stringify(updatedUser)); } catch {}
+    } catch (e) {
+      Alert.alert('Avatar Update Failed', e?.message || 'Could not update profile photo');
+      throw e;
+    }
+  };
+
+  // Realtime subscribe to profile image changes (Firebase) to update UI immediately
+  useEffect(() => {
+    let unsubscribe = null;
+    try {
+      if (currentUser?.username && googleSheetsAuth && typeof googleSheetsAuth.onUserProfileImageChange === 'function') {
+        unsubscribe = googleSheetsAuth.onUserProfileImageChange(currentUser.username, (newImg) => {
+          const safeImg = newImg || null;
+          setCurrentUser((prev) => {
+            if (!prev) return prev;
+            const next = { ...prev, profileImage: safeImg || prev.profileImage };
+            // Persist to session
+            try { AsyncStorage.setItem('current_user', JSON.stringify(next)); } catch {}
+            return next;
+          });
+          setUsers((prev) => prev.map(u => u.username === currentUser.username ? { ...u, profileImage: safeImg || u.profileImage } : u));
+        });
+      }
+    } catch {}
+    return () => { try { unsubscribe && unsubscribe(); } catch {} };
+  }, [currentUser?.username, googleSheetsAuth]);
+
+  // Handle login with cloud auth integration
   const handleLogin = async (username, password) => {
     setAuthLoading(true);
     
@@ -487,42 +767,29 @@ useEffect(() => {
         return false;
       }
 
-      // Try Google Sheets authentication first
+      // Try cloud authentication only
       if (googleSheetsAuth) {
         try {
           const result = await googleSheetsAuth.loginUser(inputId, inputPass, users);
           if (result.success) {
             setCurrentUser(result.user);
-            console.log(`✅ Login successful via ${result.source === 'sheets' ? 'Google Sheets' : 'local data'}`);
+            setActiveTab('home'); // Reset to home tab after successful login
+            const src = result.source || 'firebase';
+            console.log(`✅ Login successful via ${src}`);
+            try { await notificationService.registerDeviceForPush(result.user?.username || result.user?.email || 'user'); } catch {}
+            // Persist session
+            try { await AsyncStorage.setItem('current_user', JSON.stringify(result.user)); } catch {}
+            // Mark one-time post-login refresh as pending
+            loginRefreshDoneRef.current = false;
             return true;
           }
-        } catch (sheetsError) {
-          console.warn('Google Sheets login failed:', sheetsError.message);
-          // Fall back to local authentication
+        } catch (authError) {
+          console.warn('Cloud login failed:', authError.message);
+          // No local fallback when Firebase is required
         }
       }
 
-      // Fallback to local user authentication
-      const localMatch = users.find(u => {
-        const uid = (u.username || '').trim().toLowerCase();
-        const mail = (u.email || '').trim().toLowerCase();
-        const idLower = inputId.toLowerCase();
-        return (uid === idLower || mail === idLower) && (u.password === inputPass);
-      });
-
-      if (localMatch) {
-        const normalizedUser = {
-          username: localMatch.username || inputId,
-          email: localMatch.email || '',
-          firstname: localMatch.firstname || '',
-          lastname: localMatch.lastname || '',
-          phone_number: localMatch.phone_number || '',
-          cameras: Array.isArray(localMatch.cameras) ? localMatch.cameras : [],
-        };
-        setCurrentUser(normalizedUser);
-        console.log('✅ Login successful via local storage');
-        return true;
-      }
+      // No local authentication fallback
 
       Alert.alert('Login Failed', 'Invalid username/email or password');
       return false;
@@ -539,7 +806,7 @@ useEffect(() => {
   // Add bypass method to login function
   handleLogin.bypass = handleBypassLogin;
 
-  // Handle registration with Google Sheets integration
+  // Handle registration with cloud integration
   const handleRegister = async (newUser) => {
     setAuthLoading(true);
     
@@ -559,10 +826,10 @@ useEffect(() => {
         return false;
       }
 
-      let sheetsSucceeded = false;
+      let remoteSucceeded = false;
       let errorMessage = '';
 
-      // Try Google Sheets registration with automatic writing
+      // Try cloud registration with automatic writing
       if (googleSheetsAuth) {
         try {
           const result = await googleSheetsAuth.registerUser(payload, users);
@@ -573,32 +840,30 @@ useEffect(() => {
             const updatedUsers = [...users, result.user];
             setUsers(updatedUsers);
             
-            // Backup to local storage
-            await AsyncStorage.setItem('users', JSON.stringify(updatedUsers));
-            
-            // Check if automatic sync worked
-            if (result.sheetsSync.success) {
-              console.log('🎉 User automatically added to Google Sheets!');
-              errorMessage = 'Account created and automatically synced to Google Sheets! You can login from any device.';
-              sheetsSucceeded = true;
+            // Check if automatic sync worked (Firebase method)
+            if (result.sheetsSync && result.sheetsSync.success) {
+              const method = result.sheetsSync.method || 'cloud';
+              console.log(`🎉 User automatically added to ${method}!`);
+              errorMessage = `Account created and automatically synced to ${method}! You can login from any device.`;
+              remoteSucceeded = true;
             } else {
-              console.log('📋 Manual sync required');
-              if (result.sheetsSync.instructions) {
+              console.log('📋 Manual sync may be required');
+              if (result.sheetsSync && result.sheetsSync.instructions) {
                 errorMessage = `Account created! ${result.sheetsSync.instructions.instructions.join(' ')}`;
               } else {
-                errorMessage = 'Account created locally. Manual sync to Google Sheets required.';
+                errorMessage = 'Account created locally. Will sync when connection is available.';
               }
-              sheetsSucceeded = true; // Still successful locally
+              remoteSucceeded = true; // Still successful locally
             }
           }
-        } catch (sheetsError) {
-          console.warn('Registration failed:', sheetsError.message);
-          errorMessage = sheetsError.message;
+        } catch (authError) {
+          console.warn('Registration failed:', authError.message);
+          errorMessage = authError.message;
         }
       }
 
-      // Fallback to local registration if Google Sheets failed
-      if (!sheetsSucceeded) {
+      // Fallback to local registration if cloud failed
+      if (!remoteSucceeded) {
         try {
           // Check if user exists locally
           const existing = users.find(u => 
@@ -611,12 +876,9 @@ useEffect(() => {
             return false;
           }
 
-          // Add to local storage
+          // Add to local state only
           const updatedUsers = [...users, { ...payload, cameras: [] }];
           setUsers(updatedUsers);
-          await AsyncStorage.setItem('users', JSON.stringify(updatedUsers));
-          
-          console.log('✅ User registered locally');
         } catch (localError) {
           console.error('Local registration failed:', localError);
           Alert.alert('Registration Error', 'Failed to register user. Please try again.');
@@ -624,15 +886,40 @@ useEffect(() => {
         }
       }
 
-      // Show success message
-      if (sheetsSucceeded) {
-        Alert.alert('Success! 🎉', 'Account created and synced to Google Sheets. You can now log in from any device!');
+      // Show success message with custom design
+      if (remoteSucceeded) {
+        showAlert(
+          'Registration Successful!',
+          'Your account is ready! You can now login to your account.',
+          'success',
+          [
+            {
+              text: 'Get Started',
+              onPress: () => {
+                setShowCustomAlert(false);
+                setShowLogin(true);
+              },
+              style: 'primary'
+            }
+          ]
+        );
       } else {
-        Alert.alert('Registered Locally', `Account created locally. ${errorMessage ? `Google Sheets error: ${errorMessage}` : 'Will sync when connection is available.'}`);
+        showAlert(
+          'Account Created 📱',
+          `Your account is saved locally. ${errorMessage ? `Error: ${errorMessage}` : 'It will sync to the cloud when you have internet connection.'}`,
+          'info',
+          [
+            {
+              text: 'Continue',
+              onPress: () => {
+                setShowCustomAlert(false);
+                setShowLogin(true);
+              },
+              style: 'primary'
+            }
+          ]
+        );
       }
-
-      // Switch to login screen
-      setShowLogin(true);
       return true;
 
     } catch (error) {
@@ -647,6 +934,7 @@ useEffect(() => {
   // Handle logout
   const handleLogout = () => {
     setCurrentUser(null);
+    setActiveTab('home'); // Reset to home tab for next login
     setIsConnected(false);
     setSocketUrl(null);
     setVideoConfig(null);
@@ -654,6 +942,7 @@ useEffect(() => {
     setSelectedCamera(null);
     setSelectedCameras([]);
     setIsSelectionMode(false);
+    try { AsyncStorage.removeItem('current_user'); } catch {}
   };
 
   // Handle switching to the registration form
@@ -663,6 +952,54 @@ useEffect(() => {
 
   // Handle switching to the login form
   const handleSwitchToLogin = () => {
+    setShowLogin(true);
+    setShowForgotPassword(false);
+  };
+
+  // Simple location for Expo Go - no GPS dependency
+  const getCurrentLocation = async () => {
+    console.log('🌍 Setting location for Expo Go...');
+    
+    // Set a static location immediately - no GPS needed
+    setCurrentLocation('Getting city...');
+    
+    // Try GPS in background (optional for Expo Go)
+    setTimeout(async () => {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status === 'granted') {
+          const location = await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Lowest,
+            timeout: 2000,
+          });
+          
+          const address = await Location.reverseGeocodeAsync({
+            latitude: location.coords.latitude,
+            longitude: location.coords.longitude,
+          });
+          
+          if (address && address.length > 0) {
+            const city = address[0].city || address[0].district || '';
+            if (city) {
+              setCurrentLocation(city);
+            }
+          }
+        }
+      } catch (error) {
+        console.log('GPS failed, keeping static location');
+      }
+    }, 1000);
+  };
+
+  // Handle switching to forgot password form
+  const handleSwitchToForgotPassword = () => {
+    setShowForgotPassword(true);
+    setShowLogin(false);
+  };
+
+  // Handle going back from forgot password
+  const handleBackFromForgotPassword = () => {
+    setShowForgotPassword(false);
     setShowLogin(true);
   };
 
@@ -701,34 +1038,78 @@ const handleAddCamera = async (newCamera) => {
     );
     setUsers(updatedUsers);
 
-    // Automatically sync cameras to Google Sheets
+    // Automatically sync cameras to cloud
     if (googleSheetsAuth && googleSheetsAuth.updateUserCameras) {
       try {
-        console.log('🔄 Attempting to sync cameras to Google Sheets...');
+        console.log('🔄 Attempting to sync cameras to cloud...');
         const syncResult = await googleSheetsAuth.updateUserCameras(currentUser.username, updatedCameras);
         
         if (syncResult.success) {
-          console.log('✅ Camera successfully synced to Google Sheets!');
-          Alert.alert('Success! 🎉', `Camera added and automatically synced to Google Sheets via ${syncResult.method}!`);
+          console.log('✅ Camera successfully synced to cloud!');
+          showAlert(
+            'Camera Connected! 📹',
+            `Your camera has been added and automatically synced via ${syncResult.method || 'cloud'}! You can now monitor it from anywhere.`,
+            'success',
+            [
+              {
+                text: 'View Camera',
+                onPress: () => {
+                  setShowCustomAlert(false);
+                  setShowAddCamera(false);
+                },
+                style: 'primary'
+              }
+            ]
+          );
         } else {
-          console.log('📋 Automatic sync failed, manual sync required');
+          console.log('📋 Automatic sync failed, manual sync may be required');
           if (syncResult.instructions) {
             console.log('📝 Manual sync instructions:', syncResult.instructions.instructions.join(' '));
           }
-          Alert.alert('Camera Added! 📱', 'Camera saved locally. Manual Google Sheets sync may be required for cross-device access.');
+          showAlert(
+            'Camera Added! 📱',
+            'Your camera has been saved locally. Manual sync may be required for cross-device access.',
+            'info',
+            [
+              {
+                text: 'Continue',
+                onPress: () => {
+                  setShowCustomAlert(false);
+                  setShowAddCamera(false);
+                },
+                style: 'primary'
+              }
+            ]
+          );
         }
       } catch (error) {
-        console.error('Google Sheets sync error:', error);
-        Alert.alert('Camera Added! 📱', 'Camera saved locally. Google Sheets sync failed - you may need to sync manually.');
+        console.error('Cloud sync error:', error);
+        Alert.alert('Camera Added! 📱', 'Camera saved locally. Cloud sync failed - you may need to sync manually.');
       }
     } else {
-      console.log('📋 No Google Sheets sync available');
-      Alert.alert('Success! 🎉', 'Camera added locally!');
+      console.log('📋 No cloud sync available');
+      showAlert(
+        'Camera Added! 📹',
+        'Your camera has been added locally! You can start monitoring it right away.',
+        'success',
+        [
+          {
+            text: 'View Camera',
+            onPress: () => {
+              setShowCustomAlert(false);
+              setShowAddCamera(false);
+            },
+            style: 'primary'
+          }
+        ]
+      );
     }
 
-    // Save to local storage as backup
-    await AsyncStorage.setItem('users', JSON.stringify(updatedUsers));
+    // Local storage removed - users are now only stored in cloud
     
+    // Clear cache after adding camera
+    cameraAuthService.clearCache();
+
     // Close add camera form
     setShowAddCamera(false);
 
@@ -900,11 +1281,6 @@ const handleAddCamera = async (newCamera) => {
               user.username === currentUser.username ? updatedUser : user
             );
             setUsers(updatedUsers);
-            try {
-              await AsyncStorage.setItem('users', JSON.stringify(updatedUsers));
-            } catch (error) {
-              console.error('Failed to save users:', error);
-            }
 
             setSelectedCameras([]);
             setIsSelectionMode(false);
@@ -981,88 +1357,115 @@ const handleAddCamera = async (newCamera) => {
   }, [processNextFrame, isConnected]);
 
   // WebSocket connection - removed auto-reconnect
-  const { sendMessage, readyState } = useWebSocket(socketUrl, {
-    onOpen: () => {
-      console.log('WebSocket connection opened');
+  // Socket.IO connection for camera/backend (replaces raw WebSocket client)
+  useEffect(() => {
+    if (!socketUrl) return;
+
+    let socket;
+    try {
+      socket = io(socketUrl, {
+        transports: ['websocket', 'polling'],
+        timeout: 8000,
+      });
+    } catch (e) {
+      console.error('Socket.IO init failed:', e);
+      return;
+    }
+
+    const handleOpen = () => {
+      console.log('Socket.IO connected');
       setIsConnected(true);
-      setSelectedCamera((prevCamera) => ({
-        ...prevCamera,
-        status: 'Online', // Update status to Online
-      }));
-      sendMessage(JSON.stringify({ command: 'setVideoQuality', quality: 'medium' }));
-    },
-    onClose: () => {
-      console.log('WebSocket connection closed');
+      setSelectedCamera((prev) => ({ ...prev, status: 'Online' }));
+      try { socket.emit('setVideoQuality', { quality: 'medium' }); } catch {}
+    };
+
+    const handleClose = () => {
+      console.log('Socket.IO disconnected');
       setIsConnected(false);
-      setSelectedCamera((prevCamera) => ({
-        ...prevCamera,
-        status: 'Offline', // Update status to Offline
-      }));
+      setSelectedCamera((prev) => ({ ...prev, status: 'Offline' }));
       setVideoConfig(null);
       frameQueue.current = [];
-    },
-    onError: (error) => {
-      console.error('WebSocket error:', error);
+    };
+
+    const handleError = (err) => {
+      console.error('Socket.IO error:', err);
       Alert.alert('Connection Error', 'Failed to connect to the camera. Please check the IP address and try again.');
       setIsConnected(false);
-      setSelectedCamera((prevCamera) => ({
-        ...prevCamera,
-        status: 'Offline', // Update status to Offline
-      }));
-    },
-    onMessage: (event) => {
+      setSelectedCamera((prev) => ({ ...prev, status: 'Offline' }));
+    };
+
+    // Message/event handlers (support both backend and Pi events)
+    const handleConfig = (message) => {
       try {
-        const message = JSON.parse(event.data);
-
-        if (message.type === 'config') {
-          console.log('Received video config:', message);
-          setVideoConfig(message);
-
-          if (message.width && message.height) {
-            const pixels = message.width * message.height;
-            if (pixels > 1000000) {
-              setFrameRate(15);
-            } else if (pixels > 500000) {
-              setFrameRate(20);
-            } else {
-              setFrameRate(30);
-            }
-          }
-        } else if (message.type === 'video') {
-          frameQueue.current.push(message.data);
-
-          if (frameQueue.current.length > 10) {
-            frameQueue.current = frameQueue.current.slice(-5);
-          }
-        } else if (message.type === 'smoke_notification') {
-          // Handle real-time smoke detection notification
-          console.log('🔥 Received smoke notification:', message);
-          if (message.data && message.data.notificationData) {
-            notificationService.addSmokeNotification(message.data.notificationData);
-          }
-        } else if (message.type === 'new_smoke_detection') {
-          // Handle smoke detection broadcast
-          console.log('🔥 Received smoke detection broadcast:', message);
-          if (message.notificationData) {
-            notificationService.addSmokeNotification(message.notificationData);
-          }
+        const payload = typeof message === 'string' ? JSON.parse(message) : message;
+        console.log('Received video config:', payload);
+        setVideoConfig(payload);
+        const { width, height } = payload || {};
+        if (width && height) {
+          const pixels = width * height;
+          if (pixels > 1000000) setFrameRate(15);
+          else if (pixels > 500000) setFrameRate(20);
+          else setFrameRate(30);
         }
-      } catch (error) {
-        console.error('Error processing WebSocket message:', error);
-      }
-    },
-    // Removed auto-reconnect options:
-    // shouldReconnect: (closeEvent) => true,
-    // reconnectInterval: 3000,
-    // reconnectAttempts: 0,
-    enabled: socketUrl !== null,
-  });
+      } catch (e) {}
+    };
+
+    const handleVideo = (message) => {
+      try {
+        const payload = typeof message === 'string' ? JSON.parse(message) : message;
+        const data = payload?.data || payload;
+        if (!data) return;
+        frameQueue.current.push(data);
+        if (frameQueue.current.length > 10) frameQueue.current = frameQueue.current.slice(-5);
+      } catch (e) {}
+    };
+
+    const handleCameraFeed = (frameData) => {
+      try {
+        if (frameData && frameData.imageData) {
+          frameQueue.current.push(frameData.imageData);
+          if (frameQueue.current.length > 10) frameQueue.current = frameQueue.current.slice(-5);
+        }
+      } catch (e) {}
+    };
+
+    const handleSmokeNotification = (message) => {
+      try {
+        const payload = typeof message === 'string' ? JSON.parse(message) : message;
+        const notificationData = payload?.data?.notificationData || payload?.notificationData;
+        if (notificationData) notificationService.addSmokeNotification(notificationData);
+      } catch (e) {}
+    };
+
+    socket.on('connect', handleOpen);
+    socket.on('disconnect', handleClose);
+    socket.on('connect_error', handleError);
+    // Event mappings
+    socket.on('config', handleConfig);
+    socket.on('video', handleVideo);
+    socket.on('camera_feed', handleCameraFeed);
+    socket.on('smoke_notification', handleSmokeNotification);
+    socket.on('new_smoke_detection', handleSmokeNotification);
+
+    return () => {
+      try { socket.off('config', handleConfig); } catch {}
+      try { socket.off('video', handleVideo); } catch {}
+      try { socket.off('camera_feed', handleCameraFeed); } catch {}
+      try { socket.off('smoke_notification', handleSmokeNotification); } catch {}
+      try { socket.off('new_smoke_detection', handleSmokeNotification); } catch {}
+      try { socket.off('connect', handleOpen); } catch {}
+      try { socket.off('disconnect', handleClose); } catch {}
+      try { socket.off('connect_error', handleError); } catch {}
+      try { socket.disconnect(); } catch {}
+    };
+  }, [socketUrl]);
 
   // Function to render individual camera cards
  // Replace your existing renderCameraCard function
 const renderCameraCard = ({ item: camera, index }) => {
   const isSelected = selectedCameras.includes(camera);
-  const previewFrame = previewFrames[camera.ip];
+  const previewKey = camera.ip || camera.ipAddress || camera.ip_address;
+  const previewFrame = previewFrames[previewKey];
   
   // Calculate animations for each card
   const inputRange = [
@@ -1283,17 +1686,17 @@ const renderCameraCard = ({ item: camera, index }) => {
                      tab === 'wifi' ? wifiIconAnim : 
                      tab === 'add' ? addIconAnim : profileIconAnim;
     
-    // Pop out animation sequence
+    // Pop out animation sequence - enhanced to prevent overlapping
     Animated.sequence([
       Animated.timing(iconAnim, {
-        toValue: 1.5,
-        duration: 120,
+        toValue: 1.12,
+        duration: 90,
         useNativeDriver: true,
       }),
       Animated.spring(iconAnim, {
         toValue: 1,
-        friction: 4,
-        tension: 40,
+        friction: 6,
+        tension: 80,
         useNativeDriver: true,
       })
     ]).start();
@@ -1356,15 +1759,59 @@ const renderCameraCard = ({ item: camera, index }) => {
     loadCameras();
   }, [currentUser?.username, showShareDevice, googleSheetsAuth]);
 
+  // FCM removed - using Expo notifications only
+  // Setup Expo notification channels for real-time delivery
+  useEffect(() => {
+    const setupExpoNotifications = async () => {
+      try {
+        // Default channel
+        await Notifications.setNotificationChannelAsync('default', {
+          name: 'Default',
+          importance: Notifications.AndroidImportance.HIGH,
+          vibrationPattern: [0, 250, 250, 250],
+          lightColor: '#FF231F7C',
+          sound: 'default',
+          bypassDnd: false,
+          lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        });
+        
+        // ⚡ HIGH PRIORITY channel for immediate smoke alerts
+        await Notifications.setNotificationChannelAsync('smoke_alerts', {
+          name: 'Smoke Alerts',
+          importance: Notifications.AndroidImportance.MAX,
+          // Robust ~5s vibration using repeated pulses (more reliable across devices)
+          vibrationPattern: [0, 1000, 200, 1000, 200, 1000, 200, 1000, 200, 1000],
+          lightColor: '#FF0000',
+          sound: 'default',
+          bypassDnd: true, // Bypass Do Not Disturb
+          lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        });
+        
+        console.log('✅ Expo notification channels configured for real-time delivery');
+      } catch (error) {
+        console.warn('⚠️ Failed to setup Expo notification channels:', error.message);
+      }
+    };
+
+    setupExpoNotifications();
+  }, []);
+
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor="#121212" />
       
       {!currentUser ? (
-        showLogin ? (
+        showForgotPassword ? (
+          <ForgotPasswordForm
+            onBack={handleBackFromForgotPassword}
+            onSendResetEmail={() => {}}
+            authService={googleSheetsAuth}
+          />
+        ) : showLogin ? (
           <LoginForm
             onLogin={handleLogin}
             onSwitchToRegister={handleSwitchToRegister}
+            onForgotPassword={handleSwitchToForgotPassword}
             users={users}
           />
         ) : (
@@ -1376,7 +1823,7 @@ const renderCameraCard = ({ item: camera, index }) => {
         )
       ) : (
         showNotificationsScreen ? (
-          <NotificationsScreen onClose={handleCloseNotifications} />
+          <NotificationsScreen onClose={handleCloseNotifications} currentUser={currentUser} />
         ) : showShareDevice ? (
           <ShareDeviceScreen 
             onBack={handleCloseShareDevice} 
@@ -1394,19 +1841,26 @@ const renderCameraCard = ({ item: camera, index }) => {
               <View style={styles.header}>
                 <View style={styles.headerLeft}>
                   <View style={styles.greetingRow}>
-                    <Ionicons name="person-circle" size={24} color="#e6f0ff" style={styles.greetingIcon} />
+                    {currentUser?.profileImage ? (
+                      <Image
+                        source={{ uri: currentUser.profileImage.startsWith('data:') ? currentUser.profileImage : `data:image/jpeg;base64,${currentUser.profileImage}` }}
+                        style={styles.headerAvatarImage}
+                      />
+                    ) : (
+                      <Ionicons name="person-circle" size={24} color="#e6f0ff" style={styles.greetingIcon} />
+                    )}
                     <Text style={styles.greeting}>Hello, <Text style={styles.greetingName}>{currentUser.username}</Text></Text>
                   </View>
                   <View style={styles.locationRow}>
                     <View style={styles.greetingSpacer} />
                     <Ionicons name="location-outline" size={14} color="#9aa5b1" style={styles.locationIcon} />
-                    <Text style={styles.locationText}>{cameraLocation ? cameraLocation : 'Location not set'}</Text>
+                    <Text style={styles.locationText}>{currentLocation || 'Getting city...'}</Text>
                   </View>
                 </View>
                 <View style={styles.headerButtons}>
                   <TouchableOpacity onPress={manualCheck} style={styles.googleDriveButton}>
                     <Ionicons name="cloud-outline" size={24} color="#fff" />
-                    {isMonitoring && (
+                    {Boolean(isMonitoring) && (
                       <View style={styles.monitoringIndicator}>
                         <View style={styles.monitoringDot} />
                       </View>
@@ -1414,7 +1868,7 @@ const renderCameraCard = ({ item: camera, index }) => {
                   </TouchableOpacity>
                   <TouchableOpacity onPress={handleNotificationPress} style={styles.notificationButton}>
                     <Ionicons name="notifications-outline" size={24} color="#fff" />
-                    {notificationCount > 0 && (
+                    {Boolean(notificationCount > 0) && (
                       <View style={styles.notificationBadge}>
                         <Text style={styles.notificationBadgeText}>
                           {notificationCount > 99 ? '99+' : notificationCount}
@@ -1433,12 +1887,34 @@ const renderCameraCard = ({ item: camera, index }) => {
               currentUser={currentUser}
               onLogout={handleLogout}
               onShareDevice={handleOpenShareDevice}
+              onChangeAvatar={handleChangeAvatar}
+              onUpdateProfile={async (oldUsername, { username, email }) => {
+                const newUsername = (username || '').trim();
+                const newEmail = (email || '').trim();
+                if (!newUsername || !newEmail) {
+                  throw new Error('Username and email are required');
+                }
+                if (!googleSheetsAuth || typeof googleSheetsAuth.updateUserProfile !== 'function') {
+                  throw new Error('Profile update service unavailable');
+                }
+                const res = await googleSheetsAuth.updateUserProfile(oldUsername, { username: newUsername, email: newEmail });
+                if (!res || res.success === false) {
+                  throw new Error(res?.message || 'Failed to update profile');
+                }
+                const updatedUser = {
+                  ...currentUser,
+                  username: newUsername,
+                  email: newEmail
+                };
+                setCurrentUser(updatedUser);
+                setUsers(prev => prev.map(u => (u.username === oldUsername ? { ...u, username: newUsername, email: newEmail } : (u.username === newUsername ? { ...u, email: newEmail } : u))));
+              }}
             />
           ) : (
             <View style={styles.cameraSection}>
               <View style={styles.sectionTitleContainer}>
                 <Text style={styles.sectionTitle}>Your Cameras</Text>
-                {isSelectionMode && (
+                {Boolean(isSelectionMode) && (
                   <TouchableOpacity
                     style={styles.cancelSelectionButton}
                     onPress={() => {
@@ -1493,7 +1969,7 @@ const renderCameraCard = ({ item: camera, index }) => {
                 renderEmptyCameraList()
               )}
               
-              {isSelectionMode && selectedCameras.length > 0 && (
+              {Boolean(isSelectionMode && selectedCameras.length > 0) && (
                 <TouchableOpacity
                   style={styles.removeButton}
                   onPress={handleRemoveSelectedCameras}
@@ -1538,7 +2014,7 @@ const renderCameraCard = ({ item: camera, index }) => {
                   {
                     transform: [
                       { scale: homeIconAnim },
-                      { scale: activeTab === 'home' ? 1.1 : 1 }
+                      { scale: activeTab === 'home' ? 0.8 : 1 }
                     ]
                   }
                 ]}>
@@ -1574,7 +2050,7 @@ const renderCameraCard = ({ item: camera, index }) => {
                   {
                     transform: [
                       { scale: wifiIconAnim },
-                      { scale: activeTab === 'wifi' ? 1.1 : 1 }
+                      { scale: activeTab === 'wifi' ? 0.8 : 1 }
                     ]
                   }
                 ]}>
@@ -1613,7 +2089,7 @@ const renderCameraCard = ({ item: camera, index }) => {
                   {
                     transform: [
                       { scale: addIconAnim },
-                      { scale: activeTab === 'add' ? 1.1 : 1 }
+                      { scale: activeTab === 'add' ? 0.8 : 1 }
                     ]
                   }
                 ]}>
@@ -1646,7 +2122,7 @@ const renderCameraCard = ({ item: camera, index }) => {
                   {
                     transform: [
                       { scale: profileIconAnim },
-                      { scale: activeTab === 'profile' ? 1.1 : 1 }
+                      { scale: activeTab === 'profile' ? 0.8 : 1}
                     ]
                   }
                 ]}>
@@ -1717,6 +2193,16 @@ const renderCameraCard = ({ item: camera, index }) => {
         </View>
         )
       )}
+
+      {/* Custom Alert Modal */}
+      <CustomAlert
+        visible={showCustomAlert}
+        title={alertData.title}
+        message={alertData.message}
+        type={alertData.type}
+        buttons={alertData.buttons}
+        onClose={() => setShowCustomAlert(false)}
+      />
     </SafeAreaView>
   );
 };
@@ -1734,11 +2220,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 16,
-    paddingTop: 35,
+    padding: spacing.lg,
+    paddingTop: 0,
     backgroundColor: 'transparent',
     width: '100%',
-    height: 100,
+    height: getHeaderHeight(),
   },
   headerLeft: {
     flexDirection: 'column',
@@ -1757,36 +2243,49 @@ const styles = StyleSheet.create({
    greetingIcon: {
      marginRight: 6,
    },
+   headerAvatarImage: {
+     width: 35,
+     height: 35,
+     borderRadius: 20,
+     marginRight: 0,
+     top: 13
+   },
    greeting: {
-     fontSize: 22,
+     fontSize: fontSize.xxl,
      fontWeight: '700',
      color: '#e6e9ef',
      flexShrink: 1,
+     top: 3,
+     left: 5,
    },
    greetingName: {
-     color: '#cfe0ff',
+     color: '#1068c9',
    },
   locationText: {
-     marginTop: 2,
+     marginTop: spacing.xs,
      color: '#b6c2cf',
-     fontSize: 12,
+     fontSize: fontSize.sm,
      paddingLeft: 0,
+     top: -8,
+     left: 5,
+
     },
   headerButtons: {
      flexDirection: 'row',
      alignItems: 'center',
-     gap: 16,
-     marginLeft: 12,
+     gap: spacing.lg,
+     marginLeft: spacing.md,
    },
   googleDriveButton: {
-    position: 'relative',
-    padding: 8,
-    marginRight: 8,
+    position: 'absolute',
+    top: 10,
+    right: 50
+
   },
   monitoringIndicator: {
     position: 'absolute',
-    top: 4,
-    right: 4,
+    top: 0,
+    right: -6,
     width: 12,
     height: 12,
     justifyContent: 'center',
@@ -1825,8 +2324,8 @@ const styles = StyleSheet.create({
   },
   cameraSection: {
     flex: 1,
-    padding: 20,
-    paddingTop: 120, // Added padding to account for the header
+    padding: spacing.xl,
+    paddingTop: getHeaderHeight() + spacing.xl, // Responsive padding for header
   },
   sectionTitleContainer: {
      flexDirection: 'row',
@@ -1836,7 +2335,7 @@ const styles = StyleSheet.create({
      marginTop: 4,
    },
    sectionTitle: {
-    fontSize: 18,
+    fontSize: fontSize.xl,
     fontWeight: '700',
     color: '#e6e9ef',
     letterSpacing: 0.2,
@@ -1856,16 +2355,16 @@ const styles = StyleSheet.create({
     fontSize: 12,
    },
   cameraSliderContainer: {
-    height: 430,
-    marginBottom: 12,
+    height: getCardHeight() + spacing.xxl, // Responsive height
+    marginBottom: spacing.md,
   },
   sliderContentContainer: {
-    paddingHorizontal: (width - CARD_WIDTH) / 10 - SPACING / 2,
-    paddingVertical: 8,
+    paddingHorizontal: (screenWidth - CARD_WIDTH) / 10 - SPACING / 2,
+    paddingVertical: spacing.sm,
   },
   cameraCard: {
-    height: 400,
-    borderRadius: 16,
+    height: getCardHeight(),
+    borderRadius: borderRadius.lg,
     overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
@@ -1881,7 +2380,7 @@ const styles = StyleSheet.create({
   },
   cardGradient: {
     flex: 1,
-    padding: 16,
+    padding: spacing.lg,
     justifyContent: 'space-between',
   },
   cardHeader: {
@@ -1890,9 +2389,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   cameraIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: getAvatarSize('medium'),
+    height: getAvatarSize('medium'),
+    borderRadius: getAvatarSize('medium') / 2,
     backgroundColor: 'rgba(0,0,0,0.3)',
     justifyContent: 'center',
     alignItems: 'center',
@@ -1915,27 +2414,30 @@ const styles = StyleSheet.create({
     marginTop: 'auto',
   },
   cameraName: {
-    fontSize: 20,
+    fontSize: fontSize.xxl,
     fontWeight: 'bold',
     color: '#fff',
-    marginBottom: 8,
+    marginBottom: spacing.sm,
   },
   locationContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 8,
+    
+    
   },
   cameraLocation: {
-    fontSize: 14,
+    fontSize: fontSize.md,
     color: '#ccc',
-    marginLeft: 4,
+    marginLeft: spacing.xs,
+    
   },
   statusContainer: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   cameraStatus: {
-    fontSize: 14,
+    fontSize: fontSize.md,
     fontWeight: '600',
   },
   onlineStatus: {
@@ -2000,7 +2502,7 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 5,
     width: 250,
-    left: 5,
+    left: 43,
   },
   removeButtonText: {
     color: '#fff',
@@ -2042,50 +2544,70 @@ const styles = StyleSheet.create({
      justifyContent: 'space-around',
      alignItems: 'center',
      backgroundColor: 'rgba(11, 18, 32, 0.85)',
-     paddingVertical: 10,
+     paddingVertical: spacing.sm,
      borderTopWidth: 1,
      borderTopColor: 'rgba(255, 255, 255, 0.06)',
      width: '100%',
-     height: 65,
+     height: getNavHeight(),
      flexWrap: 'nowrap',
+     position: 'relative',
+     zIndex: 0,
+     overflow: 'visible',
    },
    tabIndicator: {
      position: 'absolute',
-     bottom: 0,
-     height: 3,
+     bottom: -1,
+     height: 2,
      backgroundColor: '#1E90FF',
-     opacity: 0.9,
+     opacity: 1,
      borderRadius: 4,
      // width is now set dynamically
    },
    navItem: {
      alignItems: 'center',
      justifyContent: 'center',
-     paddingVertical: 6,
-     paddingHorizontal: 16,
-     borderRadius: 8,
-     width: width / 4,
+     paddingVertical: spacing.xs,
+     paddingHorizontal: spacing.lg,
+     borderRadius: borderRadius.sm,
+     width: getNavItemWidth(),
      flexShrink: 0,
      height: '100%',
+     zIndex: 1,
+     position: 'relative',
    },
    navIconContainer: {
-     width: 40,
-     height: 40,
-     borderRadius: 20,
+     width: getTouchTargetSize(40),
+     height: getTouchTargetSize(20),
+     borderRadius: getTouchTargetSize(40) / 2,
      justifyContent: 'center',
      alignItems: 'center',
-     marginBottom: 2,
-     backgroundColor: 'transparent'
+     marginBottom: spacing.xs,
+     backgroundColor: 'transparent',
+     zIndex: 2,
+     position: 'relative',
+     overflow: 'visible',
    },
    activeNavIconContainer: {
      backgroundColor: 'rgba(0, 127, 255, 0.12)',
      borderWidth: 1,
-     borderColor: 'rgba(0, 127, 255, 0.35)'
+     borderColor: 'rgba(0, 127, 255, 0.35)',
+     width: getTouchTargetSize(32),
+     height: getTouchTargetSize(32),
+     borderRadius: getTouchTargetSize(32) / 2,
+     zIndex: 3,
+     position: 'relative',
+     overflow: 'visible',
+   },
+   navAvatarImage: {
+     width: 24,
+     height: 24,
+     borderRadius: 12,
    },
    navText: {
      color: '#9fb0c0',
-     fontSize: 11,
+     fontSize: fontSize.xs,
      fontWeight: '500',
+     top: -5,
    },
    activeNavText: {
      color: '#eaf2ff',
@@ -2110,7 +2632,7 @@ const styles = StyleSheet.create({
      top: 0,
      left: 0,
      right: 0,
-     height: 100,
+     height: 60,
      zIndex: 10,
      shadowColor: '#000',
      shadowOffset: { width: 0, height: 2 },
@@ -2138,6 +2660,9 @@ const styles = StyleSheet.create({
    },
    locationIcon: {
      marginRight: 6,
+     left: 9,
+     top: -5,
+
    },
 });
 

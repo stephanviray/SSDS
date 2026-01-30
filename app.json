@@ -1,14 +1,14 @@
 {
   "expo": {
-    "name": "UpdatedApp",
-    "slug": "snack-7955af98-4c34-4eff-93f6-a7016835c69f",
+    "name": "Smart Smoke",
+    "slug": "ssds",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/splash.png",
     "userInterfaceStyle": "light",
-    "newArchEnabled": true,
+    "sdkVersion": "54.0.0",
     "splash": {
-      "image": "./assets/splash-icon.png",
+      "image": "./assets/splash.png",
       "resizeMode": "contain",
       "backgroundColor": "#ffffff"
     },
@@ -21,14 +21,16 @@
         "NSPhotoLibraryUsageDescription": "This app needs access to save and access recorded videos",
         "NSPhotoLibraryAddUsageDescription": "This app needs permission to save recorded videos to your photo library"
       },
-      "bundleIdentifier": "com.yourcamera.app"
+      "bundleIdentifier": "com.SSDS.app"
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#ffffff"
+        "foregroundImage": "./assets/splash.png",
+        "backgroundColor": "#ffffff",
+        "googleServicesFile": "./android/app/google-services.json"
+
       },
-      "package": "com.yourcamera.app",
+      "package": "com.SSDS.app",
       "permissions": [
         "ACCESS_WIFI_STATE",
         "CHANGE_WIFI_STATE",
@@ -36,19 +38,25 @@
         "ACCESS_COARSE_LOCATION",
         "READ_EXTERNAL_STORAGE",
         "WRITE_EXTERNAL_STORAGE",
-        "MEDIA_LIBRARY"
+        "MEDIA_LIBRARY",
+        "android.permission.CAMERA",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.ACCESS_MEDIA_LOCATION",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.INTERNET",
+        "android.permission.WAKE_LOCK",
+        "android.permission.VIBRATE",
+        "com.google.android.c2dm.permission.RECEIVE"
       ]
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/splash.png"
     },
     "plugins": [
-      [
-        "expo-barcode-scanner",
-        {
-          "cameraPermission": "Allow $(PRODUCT_NAME) to access your camera to scan QR codes"
-        }
-      ],
       [
         "expo-media-library",
         {
@@ -56,14 +64,28 @@
           "savePhotosPermission": "Allow $(PRODUCT_NAME) to save recorded videos to your photo library",
           "isAccessMediaLocationEnabled": true
         }
-      ]
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/splash.png",
+          "color": "#ffffff",
+          "defaultChannel": "default"
+        }
+      ],
+      "expo-asset",
+      "expo-font"
     ],
     "extra": {
       "qrCodeFormat": {
         "name": "string",
         "ip": "string",
         "location": "string"
+      },
+      "eas": {
+        "projectId": "2f1f05ed-bce5-4d0c-aabb-c64326edb018"
       }
-    }
+    },
+    "owner": "stephanviray"
   }
 }

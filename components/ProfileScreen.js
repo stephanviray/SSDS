@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { 
   View, 
   Text, 
@@ -11,14 +11,91 @@ import {
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-
-const { width } = Dimensions.get('window');
+import * as ImagePicker from 'expo-image-picker';
+import { Image, TextInput, Modal } from 'react-native';
+import * as FileSystem from 'expo-file-system';
+import { 
+  scale, 
+  scaleFont, 
+  wp, 
+  hp, 
+  screenWidth, 
+  screenHeight,
+  isSmallScreen,
+  isLargeScreen,
+  getResponsivePadding,
+  getResponsiveFontSize,
+  getTouchTargetSize,
+  getAvatarSize,
+  getButtonHeight,
+  getButtonPadding,
+  spacing,
+  borderRadius,
+  fontSize,
+  iconSize
+} from '../utils/responsive';
 
 const ProfileScreen = ({ 
   currentUser,
   onLogout,
-  onShareDevice
+  onShareDevice,
+  onChangeAvatar,
+  onUpdateProfile
 }) => {
+  const [isSaving, setIsSaving] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [editUsername, setEditUsername] = useState(currentUser?.username || '');
+  const [editEmail, setEditEmail] = useState(currentUser?.email || '');
+  const [showEditModal, setShowEditModal] = useState(false);
+
+  const pickImageFromGallery = async () => {
+    try {
+      // Request permissions
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permission required', 'We need access to your photos to set a profile picture.');
+        return;
+      }
+
+      const mediaTypeImages = (ImagePicker.MediaType && ImagePicker.MediaType.Images) || ImagePicker.MediaTypeOptions.Images;
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: mediaTypeImages,
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.7,
+        base64: true
+      });
+
+      if (result.canceled) return;
+
+      const asset = result.assets && result.assets[0];
+      if (!asset) {
+        Alert.alert('Error', 'Failed to load image. Please try another photo.');
+        return;
+      }
+
+      let base64Data = asset.base64;
+      try {
+        if (!base64Data && asset.uri) {
+          base64Data = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.Base64 });
+        }
+      } catch {}
+      if (!base64Data) {
+        Alert.alert('Error', 'Could not process selected image.');
+        return;
+      }
+
+      const mime = asset.mimeType || 'image/jpeg';
+      const dataUrl = `data:${mime};base64,${base64Data}`;
+      setIsSaving(true);
+      await onChangeAvatar?.(dataUrl);
+      setIsSaving(false);
+      Alert.alert('Success', 'Profile photo updated');
+    } catch (e) {
+      setIsSaving(false);
+      Alert.alert('Error', e?.message || 'Failed to update profile photo');
+    }
+  };
   const handleLogout = () => {
     onLogout();
   };
@@ -44,25 +121,127 @@ const ProfileScreen = ({
             end={{ x: 1, y: 1 }}
             style={styles.avatarRing}
           >
-            <View style={styles.avatarInner}>
-              <Ionicons name="person" size={54} color="#e5f0ff" />
-            </View>
+            <TouchableOpacity style={styles.avatarInner} onPress={pickImageFromGallery} activeOpacity={0.8}>
+              {currentUser?.profileImage ? (
+                <>
+                  <Image
+                    source={{ uri: currentUser.profileImage.startsWith('data:') ? currentUser.profileImage : `data:image/jpeg;base64,${currentUser.profileImage}` }}
+                    style={styles.avatarImageTag}
+                  />
+                  <View style={styles.cameraBadge}>
+                    <Ionicons name="camera" size={16} color="#0B1220" />
+                  </View>
+                </>
+              ) : (
+                <>
+                  <Ionicons name="person" size={54} color="#e5f0ff" />
+                  <View style={styles.cameraBadge}>
+                    <Ionicons name="camera" size={16} color="#0B1220" />
+                  </View>
+                </>
+              )}
+            </TouchableOpacity>
           </LinearGradient>
           <Text style={styles.username}>{currentUser?.username || 'User'}</Text>
-          <Text style={styles.subtitle}>Manage your account and preferences</Text>
+          <Text style={styles.subtitle}></Text>
+          {isSaving && (
+            <Text style={styles.savingText}>Saving photo...</Text>
+          )}
         </View>
 
         {/* User Information Section */}
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Account Information</Text>
+          {editMode ? (
+            <>
+              <View style={styles.row}>
+                <View style={styles.rowIconWrap}>
+                  <Ionicons name="person-outline" size={18} color="#9aa5b1" />
+                </View>
+                <View style={styles.infoContent}> 
+                  <Text style={styles.infoLabel}>Username</Text>
+                  <View style={styles.inputWrap}>
+                    <TextInput
+                      style={styles.input}
+                      value={editUsername}
+                      onChangeText={setEditUsername}
+                      placeholder="Username"
+                      placeholderTextColor="#9aa5b1"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      returnKeyType="done"
+                    />
+                  </View>
+                </View>
+              </View>
+
+              <View style={styles.divider} />
+
+              <View style={styles.row}>
+                <View style={styles.rowIconWrap}>
+                  <Ionicons name="mail-outline" size={18} color="#9aa5b1" />
+                </View>
+                <View style={styles.infoContent}> 
+                  <Text style={styles.infoLabel}>Email</Text>
+                  <View style={styles.inputWrap}>
+                    <TextInput
+                      style={styles.input}
+                      value={editEmail}
+                      onChangeText={setEditEmail}
+                      placeholder="Email"
+                      placeholderTextColor="#9aa5b1"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      keyboardType="email-address"
+                    />
+                  </View>
+                </View>
+              </View>
+
+              <View style={styles.actionsRow}>
+                <TouchableOpacity
+                  style={[styles.actionBtn, styles.cancelBtn]}
+                  onPress={() => {
+                    setEditMode(false);
+                    setEditUsername(currentUser?.username || '');
+                    setEditEmail(currentUser?.email || '');
+                  }}
+                >
+                  <Text style={styles.actionBtnText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.actionBtn, styles.saveBtn]}
+                  onPress={async () => {
+                    try {
+                      setIsSaving(true);
+                      await onUpdateProfile?.(currentUser?.username, { username: editUsername, email: editEmail });
+                      setIsSaving(false);
+                      setEditMode(false);
+                      Alert.alert('Saved', 'Profile updated');
+                    } catch (e) {
+                      setIsSaving(false);
+                      Alert.alert('Error', e?.message || 'Failed to update profile');
+                    }
+                  }}
+                >
+                  <Text style={[styles.actionBtnText, { color: '#fff' }]}>Save</Text>
+                </TouchableOpacity>
+              </View>
+            </>
+          ) : (
+            <>
           
           <View style={styles.row}>
             <View style={styles.rowIconWrap}>
               <Ionicons name="person-outline" size={18} color="#9aa5b1" />
             </View>
             <View style={styles.infoContent}>
-              <Text style={styles.infoLabel}>Username</Text>
-              <Text style={styles.infoValue}>{currentUser?.username || 'N/A'}</Text>
+              <Text style={styles.infoLabel}>Full Name</Text>
+              <Text style={styles.infoValue}>
+                {currentUser?.firstname && currentUser?.lastname 
+                  ? `${currentUser.firstname} ${currentUser.lastname}` 
+                  : currentUser?.firstname || currentUser?.lastname || 'N/A'}
+              </Text>
             </View>
           </View>
 
@@ -79,6 +258,17 @@ const ProfileScreen = ({
           </View>
 
           <View style={styles.divider} />
+
+              <TouchableOpacity style={styles.editProfileBtn} onPress={() => {
+                setEditUsername(currentUser?.username || '');
+                setEditEmail(currentUser?.email || '');
+                setShowEditModal(true);
+              }}>
+                <Ionicons name="create-outline" size={18} color="#e6e9ef" />
+                <Text style={styles.editProfileText}></Text>
+              </TouchableOpacity>
+            </>
+          )}
 
           <View style={styles.row}>
             <View style={styles.rowIconWrap}>
@@ -119,6 +309,86 @@ const ProfileScreen = ({
           </TouchableOpacity>
         </View>
       </ScrollView>
+      {/* Edit Profile Modal */}
+      <Modal
+        visible={showEditModal}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setShowEditModal(false)}
+      >
+        <BlurView intensity={100} tint="dark" style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Edit Profile</Text>
+            <View style={styles.row}>
+              <View style={styles.infoContent}> 
+                <Text style={styles.infoLabel}>Username</Text>
+                <View style={styles.inputWrap}>
+                  <TextInput
+                    style={styles.input}
+                    value={editUsername}
+                    onChangeText={setEditUsername}
+                    placeholder="Username"
+                    placeholderTextColor="#9aa5b1"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="done"
+                  />
+                </View>
+              </View>
+            </View>
+
+            <View style={styles.row}>
+              <View style={styles.infoContent}> 
+                <Text style={styles.infoLabel}>Email</Text>
+                <View style={styles.inputWrap}>
+                  <TextInput
+                    style={styles.input}
+                    value={editEmail}
+                    onChangeText={setEditEmail}
+                    placeholder="Email"
+                    placeholderTextColor="#9aa5b1"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="email-address"
+                  />
+                </View>
+              </View>
+            </View>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.modalButton]}
+                onPress={() => {
+                  setShowEditModal(false);
+                  setEditUsername(currentUser?.username || '');
+                  setEditEmail(currentUser?.email || '');
+                }}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.modalButtonText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.modalPrimary]}
+                onPress={async () => {
+                  try {
+                    setIsSaving(true);
+                    await onUpdateProfile?.(currentUser?.username, { username: editUsername, email: editEmail });
+                    setIsSaving(false);
+                    setShowEditModal(false);
+                    Alert.alert('Saved', 'Profile updated');
+                  } catch (e) {
+                    setIsSaving(false);
+                    Alert.alert('Error', e?.message || 'Failed to update profile');
+                  }
+                }}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.modalButtonText, { color: '#fff' }]}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </BlurView>
+      </Modal>
     </View>
   );
 };
@@ -133,7 +403,7 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    height: 80,
+    height: 50,
     zIndex: 10,
     shadowColor: 'transparent',
     shadowOffset: { width: 0, height: 0 },
@@ -146,69 +416,91 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 16,
-    paddingTop: 22,
+    paddingTop: 0,
     backgroundColor: 'transparent',
     width: '100%',
-    height: 80,
+    height: 65,
   },
   headerTitle: {
-    fontSize: 20,
+    fontSize: fontSize.xxl,
     fontWeight: 'bold',
     color: '#fff',
   },
   content: {
     flex: 1,
-    padding: 20,
-    paddingTop: 120,
+    padding: spacing.xl,
+    paddingTop: spacing.xxxl + spacing.xl,
   },
   contentContainer: {
-    paddingBottom: 100, // ensure bottom space so navbar doesn't cover logout button
+    paddingBottom: hp(12), // ensure bottom space so navbar doesn't cover logout button
   },
   avatarSection: {
     alignItems: 'center',
-    marginBottom: 24,
-    marginTop: 12,
+    marginBottom: spacing.xxl,
+    marginTop: spacing.md,
   },
   avatarRing: {
-    width: 104,
-    height: 104,
-    borderRadius: 52,
-    padding: 2,
+    width: getAvatarSize('large'),
+    height: getAvatarSize('large'),
+    borderRadius: getAvatarSize('large') / 2,
+    padding: spacing.xs,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: spacing.md,
   },
   avatarInner: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
+    width: getAvatarSize('large') - spacing.xs * 2,
+    height: getAvatarSize('large') - spacing.xs * 2,
+    borderRadius: (getAvatarSize('large') - spacing.xs * 2) / 2,
     backgroundColor: 'rgba(24, 24, 28, 1)',
     justifyContent: 'center',
     alignItems: 'center',
   },
+  avatarImageTag: {
+    width: getAvatarSize('large') - spacing.xs * 2,
+    height: getAvatarSize('large') - spacing.xs * 2,
+    borderRadius: (getAvatarSize('large') - spacing.xs * 2) / 2,
+    resizeMode: 'cover'
+  },
+  cameraBadge: {
+    position: 'absolute',
+    right: 2,
+    bottom: 2,
+    backgroundColor: '#cfe0ff',
+    borderRadius: 12,
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  savingText: {
+    marginTop: 8,
+    fontSize: 12,
+    color: '#9aa5b1'
+  },
   username: {
-    fontSize: 22,
+    fontSize: fontSize.xxl,
     fontWeight: '700',
     color: '#e6e9ef',
   },
   subtitle: {
-    marginTop: 6,
-    fontSize: 13,
+    marginTop: spacing.xs,
+    fontSize: fontSize.sm,
     color: '#9aa5b1',
   },
   card: {
     backgroundColor: 'rgba(255, 255, 255, 0.04)',
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 16,
+    borderRadius: borderRadius.lg,
+    padding: spacing.lg,
+    marginBottom: spacing.lg,
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.06)',
   },
   sectionTitle: {
-    fontSize: 16,
+    fontSize: fontSize.lg,
     fontWeight: '700',
     color: '#e6e9ef',
-    marginBottom: 12,
+    marginBottom: spacing.md,
   },
   row: {
     flexDirection: 'row',
@@ -228,12 +520,61 @@ const styles = StyleSheet.create({
     flex: 1,
     marginLeft: 12,
   },
+  inputWrap: {
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 10,
+    paddingVertical: 1,
+    paddingHorizontal: 12,
+  },
+  input: {
+    color: '#e6e9ef',
+    fontSize: 14,
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 12,
+    marginTop: 12,
+  },
+  actionBtn: {
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  cancelBtn: {
+    borderColor: 'rgba(255,255,255,0.12)'
+  },
+  saveBtn: {
+    backgroundColor: '#4B6BFB',
+    borderColor: 'rgba(255,255,255,0.0)'
+  },
+  actionBtnText: {
+    color: '#e6e9ef',
+    fontWeight: '700'
+  },
+  editProfileBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    left: 273,
+    color: '#e6e9ef',
+    top: -136,
+    marginTop: -18,
+  },
+  editProfileText: {
+    color: '#e6e9ef',
+    marginLeft: 8,
+    fontWeight: '700'
+  },
   infoContentRow: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginLeft: 12,
+    
   },
   infoLabel: {
     fontSize: 12,
@@ -313,6 +654,50 @@ const styles = StyleSheet.create({
     color: '#cfe0ff',
     fontSize: 12,
     fontWeight: '700',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  modalCard: {
+    width: '100%',
+    backgroundColor: '#001229',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    padding: 16,
+  },
+  modalTitle: {
+    left: 95,
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#E6E9EF',
+    marginBottom: 8,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 12,
+    marginTop: 8,
+  },
+  modalButton: {
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+  },
+  modalPrimary: {
+    backgroundColor: '#4B6BFB',
+    borderColor: 'rgba(255,255,255,0.0)'
+  },
+  modalButtonText: {
+    color: '#E6E9EF',
+    fontWeight: '600',
   },
 });
 

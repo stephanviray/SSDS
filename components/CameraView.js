@@ -2,11 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform, Dimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
-import ControlsBar from './ControlsBar';
-import RecordingControls from './RecordingControls';
-import RecordingsScreen from './RecordingsScreen';
+
 import * as ScreenOrientation from 'expo-screen-orientation';
-import recordingService from './RecordingService';
 
 const CameraView = ({ cameraName, videoConfig, handleDisconnect, webViewRef, webViewHTML, frameRate, setFrameRate, handleLogout, camera }) => {
   const [isFullScreen, setIsFullScreen] = useState(false);
