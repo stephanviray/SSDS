@@ -58,3 +58,11 @@ android/app/build/
 build/
 dist/
 
+
+# Secrets
+firebase-service-account.json
+*.pem
+*.p12
+.env
+.env.*
+
